@@ -190,6 +190,15 @@ async function createOrder(env,user,body,ctx){
 async function uploadSlip(request,env,user,orderId,ctx){
   const order=await first(env.DB,"SELECT * FROM orders WHERE id=? AND user_id=?",orderId,user.id);
   if(!order||!["pending_payment","payment_rejected"].includes(order.status))throw new Error("ORDER");
+  const expiry=Number(await setting(env,"payment_expiry_minutes",30));
+  if(expiry>0&&Date.now()-Date.parse(order.created_at)>expiry*60000){
+    await run(env.DB,"UPDATE orders SET status='cancelled',updated_at=? WHERE id=?",now(),orderId);
+    await notify(env,ctx,user.id,"คำสั่งซื้อหมดเวลาชำระเงิน","คำสั่งซื้อ "+order.order_code+" หมดเวลาชำระเงินแล้ว กรุณาสร้างคำสั่งซื้อใหม่","order","/orders");
+    throw new Error("ORDER");
+  }
+  const limit=Number(await setting(env,"slip_upload_limit",3));
+  const attempts=await first(env.DB,"SELECT COUNT(*) AS n FROM audit_logs WHERE actor_id=? AND entity_type='order' AND entity_id=? AND action='payment.slip_uploaded'",user.id,orderId);
+  if(limit>0&&Number(attempts?.n||0)>=limit)throw new Error("ORDER");
   const form=await request.formData(),file=form.get("file"),slip=await storeFile(env,file,user,"payment_slip");
   await run(env.DB,"UPDATE payments SET slip_file_id=?,status='under_review',rejection_reason=NULL,updated_at=? WHERE order_id=?",slip.id,now(),orderId);
   await run(env.DB,"UPDATE orders SET status='awaiting_payment_review',updated_at=? WHERE id=?",now(),orderId);
@@ -218,7 +227,10 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
     status="completed";title="ดำเนินการเรียบร้อยแล้ว";msg="คำสั่งซื้อ "+order.order_code+" ดำเนินการเรียบร้อยแล้ว";
     if(order.status!=="completed"&&order.status!=="game_topup_success"){await run(env.DB,"UPDATE orders SET completed_at=? WHERE id=?",now(),orderId);if(order.agent_id){const earned=money(order.items.reduce((s,it)=>s+(Number(it.agent_margin)||0)*Number(it.quantity),0));if(earned>0)await run(env.DB,"INSERT INTO agent_earnings(id,agent_user_id,order_id,amount,status,created_at) VALUES(?,?,?,?,?,?)",id(),order.agent_id,orderId,earned,"available",now());}}
   }else if(action==="cancel"){status="cancelled";title="คำสั่งซื้อถูกยกเลิก";msg=String(body.reason||"คำสั่งซื้อถูกยกเลิกโดยร้านค้า");}
-  else if(action==="refund"){status="refunded";title="ดำเนินการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");}
+  else if(action==="refund"){
+    status="refunded";title="บันทึกการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");
+    await run(env.DB,"UPDATE agent_earnings SET status='reversed' WHERE order_id=? AND status IN ('available','requested')",orderId);
+  }
   else if(action==="set_status"){
     const allowed=["pending_payment","awaiting_payment_review","payment_rejected","paid_pending_service","processing","waiting_customer","email_extracted","ready_for_delivery","game_topup_success","completed","cancelled","refunded"];
     if(!allowed.includes(body.status))throw new Error("STATUS");status=body.status;title="อัปเดตสถานะคำสั่งซื้อ";msg=String(body.message||("สถานะคำสั่งซื้อ "+order.order_code+" ได้รับการอัปเดตแล้ว"));
@@ -346,6 +358,7 @@ async function route(request,env,ctx){
   if(path==="/api/notices"&&method==="GET"){const u=await auth(request,env);return json({items:await noticeList(env,can(u,"notices"))});}
   if(path==="/api/notices"&&method==="POST"){
     const u=await requireCap(request,env,"notices"),b=await request.json(),nid=id(),t=now();
+    if(b.is_home_first)await run(env.DB,"UPDATE notices SET is_home_first=0");
     await run(env.DB,"INSERT INTO notices(id,title,summary,content_html,content_text,is_published,is_important,is_home_first,priority,publish_at,expire_at,author_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       nid,String(b.title||"ประกาศใหม่"),String(b.summary||""),String(b.content_html||""),String(b.content_text||""),b.is_published?1:0,b.is_important?1:0,b.is_home_first?1:0,Number(b.priority)||0,b.publish_at||null,b.expire_at||null,u.id,t,t);
     for(const [i,fid] of (b.attachments||[]).entries())await run(env.DB,"INSERT INTO notice_files(id,notice_id,file_id,sort_order) VALUES(?,?,?,?)",id(),nid,fid,i);
@@ -354,9 +367,10 @@ async function route(request,env,ctx){
   const noticeMatch=path.match(/^\/api\/notices\/([^/]+)$/);
   if(noticeMatch&&method==="PATCH"){
     const u=await requireCap(request,env,"notices"),b=await request.json(),nid=noticeMatch[1],old=await first(env.DB,"SELECT * FROM notices WHERE id=?",nid);if(!old)return fail(404);
+    if(b.is_home_first===true)await run(env.DB,"UPDATE notices SET is_home_first=0 WHERE id<>?",nid);
     await run(env.DB,"UPDATE notices SET title=?,summary=?,content_html=?,content_text=?,is_published=?,is_important=?,is_home_first=?,priority=?,publish_at=?,expire_at=?,updated_at=? WHERE id=?",
       String(b.title??old.title),String(b.summary??old.summary),String(b.content_html??old.content_html),String(b.content_text??old.content_text),b.is_published===undefined?old.is_published:(b.is_published?1:0),
-      b.is_important===undefined?old.is_important:(b.is_important?1:0),b.is_home_first===undefined?old.is_home_first:(b.is_home_first?1:0),Number(b.priority??old.priority),b.publish_at??old.publish_at,b.expire_at??old.expire_at,now(),nid);
+      b.is_important===undefined?old.is_important:(b.is_important?1:0),b.is_home_first===undefined?old.is_home_first:(b.is_home_first?1:0),Number(b.priority??old.priority),Object.hasOwn(b,"publish_at")?b.publish_at:old.publish_at,Object.hasOwn(b,"expire_at")?b.expire_at:old.expire_at,now(),nid);
     if(Array.isArray(b.attachments)){await run(env.DB,"DELETE FROM notice_files WHERE notice_id=?",nid);for(const [i,fid] of b.attachments.entries())await run(env.DB,"INSERT INTO notice_files(id,notice_id,file_id,sort_order) VALUES(?,?,?,?)",id(),nid,fid,i);}
     await audit(env,u,"notice.updated","notice",nid,{});return json({ok:true});
   }
