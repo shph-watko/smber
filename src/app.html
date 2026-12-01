@@ -110,7 +110,7 @@ function renderMore(){
   const common=[["announcements","megaphone","ประกาศจากร้าน"],["notifications","bell","การแจ้งเตือน"],["support","messages-square","ติดต่อและแจ้งปัญหา"],["profile","user-round","ข้อมูลสมาชิก"]];
   const agent=[["agent","badge-percent","ระบบตัวแทน"]];
   const admin=[
-    ["admin-dashboard","layout-dashboard","ภาพรวมร้าน"],["admin-orders","receipt-text","จัดการคำสั่งซื้อ"],["admin-payments","wallet-cards","ตรวจสอบการชำระเงิน"],
+    ["admin-dashboard","layout-dashboard","ภาพรวมร้าน"],["admin-content","monitor","จัดการหน้าเว็บไซต์"],["admin-orders","receipt-text","จัดการคำสั่งซื้อ"],["admin-payments","wallet-cards","ตรวจสอบการชำระเงิน"],
     ["admin-products","package","จัดการสินค้า"],["admin-categories","list-tree","หมวดหมู่สินค้า"],["admin-members","users","จัดการสมาชิก"],
     ["admin-agents","users-round","จัดการตัวแทน"],["admin-withdrawals","banknote","คำขอถอนเงิน"],["admin-notices","newspaper","จัดการประกาศ"],
     ["admin-coupons","ticket-percent","โปรโมชั่นและคูปอง"],["admin-finance","chart-no-axes-combined","รายรับรายจ่าย"],["admin-reviews","star","รีวิวสินค้า"],
@@ -221,6 +221,7 @@ function renderAdmin(el){
   }
   if(page==="admin-products"){renderProductAdmin(el);return;}
   const configs={
+    "admin-content":["จัดการหน้าเว็บไซต์","แก้โลโก้ แบนเนอร์ ข้อความและข้อมูลหน้าแรก","/api/admin/settings","content"],
     "admin-orders":["จัดการคำสั่งซื้อ","ตรวจสอบและดำเนินการตามรายการสั่งซื้อ","/api/orders","orders"],
     "admin-payments":["ตรวจสอบการชำระเงิน","รายการสลิปที่ลูกค้าส่งเข้ามา","/api/admin/payments","payments"],
     "admin-members":["จัดการสมาชิก","ข้อมูลสมาชิกและประวัติการซื้อ","/api/admin/users","users"],
@@ -242,6 +243,7 @@ function renderAdmin(el){
   api(c[2]).then(r=>{
     if(c[3]==="notices"){state.adminData.notices=r.items||[];el.innerHTML=renderNoticeAdmin(r.items||[]);}
     else if(c[3]==="settings"){state.adminData.settings=r;el.innerHTML=renderSettings(r);}
+    else if(c[3]==="content"){state.adminData.settings=r;el.innerHTML=renderContentSettings(r);}
     else if(c[3]==="email"){state.adminData.settings=r;const logs=api("/api/admin/email-logs").then(x=>x.items||[]);logs.then(x=>{el.innerHTML=renderEmailAdmin(r,x);refreshIcons()});}
     else if(c[3]==="finance"){el.innerHTML=renderFinance(r);}
     else if(c[3]==="categories"){el.innerHTML=renderCategories(r.items||[]);}
