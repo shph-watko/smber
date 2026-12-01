@@ -415,7 +415,7 @@ async function route(request,env,ctx){
     await notify(env,ctx,w.agent_user_id,status==="paid"?"ถอนเงินสำเร็จ":"คำขอถอนเงินไม่ผ่าน",status==="paid"?"ร้านค้าบันทึกการจ่ายเงินเรียบร้อยแล้ว":String(b.note||"กรุณาติดต่อร้านค้า"),"finance","/agent");
     return json({ok:true});
   }
-  if(path==="/api/admin/dashboard"&&method==="GET"){await requireCap(request,env,"orders");return json(await adminDashboard(env));}
+  if(path==="/api/admin/dashboard"&&method==="GET"){const u=await requireUser(request,env);if(!can(u,"orders")&&!can(u,"finance"))throw new Error("DENIED");return json(await adminDashboard(env));}
   if(path==="/api/admin/users"&&method==="GET"){
     await requireCap(request,env,"users");return json({items:await all(env.DB,"SELECT u.id,u.email,u.name,u.avatar_url,u.role,u.is_active,u.created_at,COUNT(o.id) AS orders_count,COALESCE(SUM(CASE WHEN o.status='completed' THEN o.total_amount ELSE 0 END),0) AS spent FROM users u LEFT JOIN orders o ON o.user_id=u.id GROUP BY u.id ORDER BY u.created_at DESC LIMIT 500")});
   }
