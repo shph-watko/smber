@@ -218,7 +218,7 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
   else if(action==="refund"){status="refunded";title="ดำเนินการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");}
   else if(action==="set_status"){
     const allowed=["pending_payment","awaiting_payment_review","payment_rejected","paid_pending_service","processing","waiting_customer","email_extracted","ready_for_delivery","game_topup_success","completed","cancelled","refunded"];
-    if(!allowed.includes(body.status))throw new Error("STATUS");status=body.status;title="อัปเดตสถานะคำสั่งซื้อ";msg=String(body.message||( "สถานะคำสั่งซื้อ "+order.order_code+" ได้รับการอัปเดตแล้ว));
+    if(!allowed.includes(body.status))throw new Error("STATUS");status=body.status;title="อัปเดตสถานะคำสั่งซื้อ";msg=String(body.message||("สถานะคำสั่งซื้อ "+order.order_code+" ได้รับการอัปเดตแล้ว"));
   }else if(action==="delivery"){
     await run(env.DB,"INSERT INTO product_deliveries(id,order_id,description,content,files_json,created_by,created_at) VALUES(?,?,?,?,?,?,?)",id(),orderId,String(body.description||"ข้อมูลการส่งมอบ"),String(body.content||""),JSON.stringify(body.file_ids||[]),actor.id,now());
     status="ready_for_delivery";title="สินค้า/ข้อมูลพร้อมรับแล้ว";msg="คำสั่งซื้อ "+order.order_code+" พร้อมรับข้อมูลแล้ว";
