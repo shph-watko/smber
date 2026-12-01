@@ -395,6 +395,21 @@ async function route(request,env,ctx){
     ]);
     return json({profile,sales,earned:earned?.total||0,paid:paid?.total||0,available:available?.total||0,withdrawals});
   }
+  if(path==="/api/agent/customers"&&method==="GET"){
+    const u=await requireUser(request,env);
+    if(!(await first(env.DB,"SELECT id FROM agent_profiles WHERE user_id=? AND status='approved'",u.id)))return fail(403);
+    return json({items:await all(env.DB,"SELECT u.id,u.name,u.email,COUNT(o.id) AS orders_count,COALESCE(SUM(CASE WHEN o.status IN ('completed','game_topup_success') THEN o.total_amount ELSE 0 END),0) AS total_spent,MAX(o.created_at) AS last_order FROM orders o JOIN users u ON u.id=o.user_id WHERE o.agent_id=? GROUP BY u.id ORDER BY last_order DESC",u.id)});
+  }
+  if(path==="/api/agent/sales"&&method==="GET"){
+    const u=await requireUser(request,env);
+    if(!(await first(env.DB,"SELECT id FROM agent_profiles WHERE user_id=? AND status='approved'",u.id)))return fail(403);
+    return json({items:await all(env.DB,"SELECT o.id,o.order_code,o.status,o.total_amount,o.created_at,u.name AS customer_name,COALESCE(SUM(oi.agent_margin*oi.quantity),0) AS commission FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN order_items oi ON oi.order_id=o.id WHERE o.agent_id=? GROUP BY o.id ORDER BY o.created_at DESC LIMIT 300",u.id)});
+  }
+  if(path==="/api/agent/earnings"&&method==="GET"){
+    const u=await requireUser(request,env);
+    if(!(await first(env.DB,"SELECT id FROM agent_profiles WHERE user_id=? AND status='approved'",u.id)))return fail(403);
+    return json({items:await all(env.DB,"SELECT e.*,o.order_code,o.status AS order_status FROM agent_earnings e JOIN orders o ON o.id=e.order_id WHERE e.agent_user_id=? ORDER BY e.created_at DESC LIMIT 300",u.id)});
+  }
   if(path==="/api/withdrawals"&&method==="GET"){
     const u=await requireUser(request,env),rows=can(u,"finance")?await all(env.DB,"SELECT w.*,u.name AS agent_name,u.email AS agent_email FROM withdrawals w JOIN users u ON u.id=w.agent_user_id ORDER BY w.created_at DESC"):await all(env.DB,"SELECT * FROM withdrawals WHERE agent_user_id=? ORDER BY created_at DESC",u.id);
     return json({items:rows});
