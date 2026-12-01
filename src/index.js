@@ -294,6 +294,12 @@ async function route(request,env,ctx){
     await run(env.DB,"UPDATE users SET name=?,updated_at=? WHERE id=?",name,now(),u.id);await audit(env,u,"profile.updated","user",u.id,{});
     return json({ok:true,user:await first(env.DB,"SELECT id,name,email,avatar_url,role FROM users WHERE id=?",u.id)});
   }
+  if(path==="/api/policies"&&method==="GET"){
+    const keys=["purchase_terms","refund_policy","agent_terms","privacy_policy","service_hours","contact_email","contact_line","contact_facebook"];
+    const values={};
+    for(const key of keys)values[key]=await setting(env,key,"");
+    return json({policies:values});
+  }
   if(path==="/api/home"&&method==="GET"){
     const products=await all(env.DB,"SELECT * FROM products WHERE is_active=1 ORDER BY featured DESC,sort_order ASC,created_at DESC LIMIT 8"),notices=await noticeList(env,false),categories=await all(env.DB,"SELECT * FROM categories WHERE is_active=1 ORDER BY sort_order");
     return json({products,notices,categories,settings:{shop_notice:await setting(env,"shop_notice",""),contact_line:await setting(env,"contact_line",""),contact_email:await setting(env,"contact_email",""),contact_facebook:await setting(env,"contact_facebook",""),shop_tagline:await setting(env,"shop_tagline",""),hero_title:await setting(env,"hero_title","Digital things, made simple."),hero_description:await setting(env,"hero_description","แหล่งรวมแอพพรีเมียม เติมเกม และฟอนต์ พร้อมบริการดูแลโดยทีมงาน"),hero_image_file_id:await setting(env,"hero_image_file_id",""),logo_file_id:await setting(env,"logo_file_id","")}});
