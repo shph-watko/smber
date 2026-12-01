@@ -12,6 +12,7 @@ const run = (db, sql, ...values) => db.prepare(sql).bind(...values).run();
 const first = (db, sql, ...values) => db.prepare(sql).bind(...values).first();
 const all = async (db, sql, ...values) => (await db.prepare(sql).bind(...values).all()).results || [];
 const parseJSON = (value, fallback = {}) => { try { return JSON.parse(value); } catch { return fallback; } };
+const htmlEscape = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 const isAdmin = (u) => !!u && ["owner", "admin"].includes(u.role);
 const capRoles = {
   orders:["owner","admin","fulfillment","support"], payments:["owner","admin","finance"],
@@ -113,17 +114,17 @@ async function sendEmailLogged(env,to,subject,html){
   return status==="sent";
 }
 function emailLayout(title,body){
-  return "<!doctype html><html><body style=\"margin:0;background:#f6f4ee;font-family:Arial,sans-serif;color:#263449\"><div style=\"max-width:600px;margin:32px auto;background:#fff;border-radius:20px;overflow:hidden\"><div style=\"background:#d9eafa;padding:28px 32px\"><b style=\"letter-spacing:2px\">ORMORSTORE</b><h2 style=\"margin:16px 0 0\">"+title+"</h2></div><div style=\"padding:30px;line-height:1.8\">"+body+"<p style=\"margin-top:28px;color:#768397\">ขอบคุณที่ไว้วางใจ OR MORSTORE</p></div></div></body></html>";
+  return "<!doctype html><html><body style=\"margin:0;background:#f6f4ee;font-family:Arial,sans-serif;color:#263449\"><div style=\"max-width:600px;margin:32px auto;background:#fff;border-radius:20px;overflow:hidden\"><div style=\"background:#d9eafa;padding:28px 32px\"><b style=\"letter-spacing:2px\">ORMORSTORE</b><h2 style=\"margin:16px 0 0\">"+htmlEscape(title)+"</h2></div><div style=\"padding:30px;line-height:1.8\">"+body+"<p style=\"margin-top:28px;color:#768397\">ขอบคุณที่ไว้วางใจ OR MORSTORE</p></div></div></body></html>";
 }
 async function notify(env,ctx,userId,title,body,type="info",link="/"){
   await run(env.DB,"INSERT INTO notifications(id,user_id,title,body,type,link,created_at) VALUES(?,?,?,?,?,?,?)",id(),userId,title,body,type,link,now());
   const user=await first(env.DB,"SELECT email FROM users WHERE id=?",userId);
-  if(user?.email&&ctx)ctx.waitUntil(sendEmailLogged(env,user.email,title,emailLayout(title,"<p>"+body+"</p><p><a href=\""+link+"\">เข้าสู่ OR MORSTORE</a></p>")));
+  if(user?.email&&ctx)ctx.waitUntil(sendEmailLogged(env,user.email,title,emailLayout(title,"<p>"+htmlEscape(body)+"</p><p><a href=\""+htmlEscape(link)+"\">เข้าสู่ OR MORSTORE</a></p>")));
 }
 async function notifyAdmins(env,title,body,link="/",ctx=null){
   const admins=await all(env.DB,"SELECT id FROM users WHERE role IN ('owner','admin','finance','fulfillment','support','product_manager') AND is_active=1");
   for(const a of admins)await run(env.DB,"INSERT INTO notifications(id,user_id,title,body,type,link,created_at) VALUES(?,?,?,?,?,?,?)",id(),a.id,title,body,"admin",link,now());
-  if(ctx&&env.OWNER_EMAIL)ctx.waitUntil(sendEmailLogged(env,env.OWNER_EMAIL,title,emailLayout(title,"<p>"+body+"</p><p><a href=\""+link+"\">เปิดหน้าจัดการร้าน</a></p>")));
+  if(ctx&&env.OWNER_EMAIL)ctx.waitUntil(sendEmailLogged(env,env.OWNER_EMAIL,title,emailLayout(title,"<p>"+htmlEscape(body)+"</p><p><a href=\""+htmlEscape(link)+"\">เปิดหน้าจัดการร้าน</a></p>")));
 }
 function safeFilename(name){return String(name||"file").replace(/[\\/\r\n"]/g,"_").slice(0,180);}
 async function storeFile(env,file,user,scope="private"){
@@ -183,6 +184,7 @@ async function createOrder(env,user,body,ctx){
   if(coupon){await run(env.DB,"UPDATE coupons SET used_count=used_count+1 WHERE id=?",coupon.id);await run(env.DB,"INSERT INTO coupon_uses(id,coupon_id,user_id,order_id,discount_amount,created_at) VALUES(?,?,?,?,?,?)",id(),coupon.id,user.id,orderId,discount,now());}
   await audit(env,user,"order.created","order",orderId,{order_code:orderCode,total});
   await notifyAdmins(env,"มีคำสั่งซื้อใหม่",user.name+" สั่งซื้อ "+orderCode+" ยอด "+total.toFixed(2)+" บาท","/orders",ctx);
+  await notify(env,ctx,user.id,"รับคำสั่งซื้อแล้ว","ร้านค้าได้รับคำสั่งซื้อ "+orderCode+" แล้ว กรุณาชำระเงินและส่งหลักฐานเพื่อให้ร้านตรวจสอบ","order","/orders?id="+orderId);
   return await orderDetails(env,orderId);
 }
 async function uploadSlip(request,env,user,orderId,ctx){
@@ -193,6 +195,7 @@ async function uploadSlip(request,env,user,orderId,ctx){
   await run(env.DB,"UPDATE orders SET status='awaiting_payment_review',updated_at=? WHERE id=?",now(),orderId);
   await audit(env,user,"payment.slip_uploaded","order",orderId,{file_id:slip.id});
   await notifyAdmins(env,"มีสลิปใหม่รอตรวจสอบ","คำสั่งซื้อ "+order.order_code+" มีหลักฐานการชำระเงินใหม่","/payments",ctx);
+  await notify(env,ctx,user.id,"ได้รับหลักฐานการชำระเงินแล้ว","ร้านค้าได้รับสลิปสำหรับคำสั่งซื้อ "+order.order_code+" แล้ว กำลังรอตรวจสอบ","payment","/orders?id="+orderId);
   return {ok:true,slip};
 }
 async function handleOrderAction(env,ctx,actor,orderId,body){
@@ -274,6 +277,7 @@ async function route(request,env,ctx){
     if(!found){
       found={id:id(),google_sub:claims.sub,email:claims.email.toLowerCase(),name:claims.name||claims.given_name||"สมาชิก",avatar_url:claims.picture||"",role:role,is_active:1};
       await run(env.DB,"INSERT INTO users(id,google_sub,email,name,avatar_url,role,is_active,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)",found.id,found.google_sub,found.email,found.name,found.avatar_url,found.role,now(),now());
+      await notifyAdmins(env,"มีสมาชิกใหม่",found.name+" สมัครสมาชิก OR MORSTORE แล้ว","/members",ctx);
     }else{
       await run(env.DB,"UPDATE users SET avatar_url=?,role=?,updated_at=? WHERE id=?",claims.picture||found.avatar_url,role,now(),found.id);
       found=await first(env.DB,"SELECT * FROM users WHERE id=?",found.id);
