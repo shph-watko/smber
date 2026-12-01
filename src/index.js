@@ -206,14 +206,18 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
     status="payment_rejected";title="ไม่สามารถยืนยันการชำระเงินได้";msg="คำสั่งซื้อ "+order.order_code+" กรุณาตรวจสอบและส่งหลักฐานใหม่";
   }else if(action==="start"){status="processing";title="กำลังดำเนินการ";msg="คำสั่งซื้อ "+order.order_code+" กำลังดำเนินการโดยทีมงาน";}
   else if(action==="request_info"){status="waiting_customer";title="ขอข้อมูลเพิ่มเติม";msg=String(body.message||"กรุณาติดต่อร้านเพื่อยืนยันข้อมูลเพิ่มเติม");}
-  else if(action==="complete"){
+  else if(action==="email_extracted"){
+    status="email_extracted";title="ดึงอีเมลเรียบร้อยแล้ว";msg="เราได้จัดเตรียมและดึงอีเมลสำหรับคำสั่งซื้อ "+order.order_code+" เรียบร้อยแล้ว สามารถเข้าดูข้อมูลในหน้าคำสั่งซื้อได้";
+  }else if(action==="game_complete"){
+    status="game_topup_success";title="เติมเกมสำเร็จ";msg="คำสั่งซื้อ "+order.order_code+" เติมเกมเรียบร้อยแล้ว";
+    if(order.status!=="game_topup_success"&&order.status!=="completed"){await run(env.DB,"UPDATE orders SET completed_at=? WHERE id=?",now(),orderId);if(order.agent_id){const earned=money(order.items.reduce((s,it)=>s+(Number(it.agent_margin)||0)*Number(it.quantity),0));if(earned>0)await run(env.DB,"INSERT INTO agent_earnings(id,agent_user_id,order_id,amount,status,created_at) VALUES(?,?,?,?,?,?)",id(),order.agent_id,orderId,earned,"available",now());}}
+  }else if(action==="complete"){
     status="completed";title="ดำเนินการเรียบร้อยแล้ว";msg="คำสั่งซื้อ "+order.order_code+" ดำเนินการเรียบร้อยแล้ว";
-    await run(env.DB,"UPDATE orders SET completed_at=? WHERE id=?",now(),orderId);
-    if(order.agent_id){const earned=money(order.items.reduce((s,it)=>s+(Number(it.agent_margin)||0)*Number(it.quantity),0));if(earned>0)await run(env.DB,"INSERT INTO agent_earnings(id,agent_user_id,order_id,amount,status,created_at) VALUES(?,?,?,?,?,?)",id(),order.agent_id,orderId,earned,"available",now());}
+    if(order.status!=="completed"&&order.status!=="game_topup_success"){await run(env.DB,"UPDATE orders SET completed_at=? WHERE id=?",now(),orderId);if(order.agent_id){const earned=money(order.items.reduce((s,it)=>s+(Number(it.agent_margin)||0)*Number(it.quantity),0));if(earned>0)await run(env.DB,"INSERT INTO agent_earnings(id,agent_user_id,order_id,amount,status,created_at) VALUES(?,?,?,?,?,?)",id(),order.agent_id,orderId,earned,"available",now());}}
   }else if(action==="cancel"){status="cancelled";title="คำสั่งซื้อถูกยกเลิก";msg=String(body.reason||"คำสั่งซื้อถูกยกเลิกโดยร้านค้า");}
   else if(action==="refund"){status="refunded";title="ดำเนินการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");}
   else if(action==="set_status"){
-    const allowed=["pending_payment","awaiting_payment_review","paid_pending_service","processing","waiting_customer","ready_for_delivery","completed","cancelled","refunded"];
+    const allowed=["pending_payment","awaiting_payment_review","payment_rejected","paid_pending_service","processing","waiting_customer","email_extracted","ready_for_delivery","game_topup_success","completed","cancelled","refunded"];
     if(!allowed.includes(body.status))throw new Error("STATUS");status=body.status;title="อัปเดตสถานะคำสั่งซื้อ";msg=String(body.message||( "สถานะคำสั่งซื้อ "+order.order_code+" ได้รับการอัปเดตแล้ว));
   }else if(action==="delivery"){
     await run(env.DB,"INSERT INTO product_deliveries(id,order_id,description,content,files_json,created_by,created_at) VALUES(?,?,?,?,?,?,?)",id(),orderId,String(body.description||"ข้อมูลการส่งมอบ"),String(body.content||""),JSON.stringify(body.file_ids||[]),actor.id,now());
