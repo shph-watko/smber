@@ -62,6 +62,8 @@ function pageHead(title,desc,action){return '<div class="pagehead"><div><div cla
 function nav(){
   const entries=[["home","house","หน้าแรก"],["catalog","store","สินค้า"],["orders","receipt-text","คำสั่งซื้อ"],["profile","user-round","สมาชิก"],["more","layout-grid","เพิ่มเติม"]];
   $("#bottom-nav").innerHTML=entries.map(x=>'<button class="navitem '+(state.page===x[0]?"active":"")+'" data-action="page" data-page="'+x[0]+'">'+icon(x[1])+'<span>'+x[2]+'</span></button>').join("");
+  const brand=$(".brand");
+  if(brand)brand.innerHTML=(state.config.logo_file_id?'<img src="/api/files/'+esc(state.config.logo_file_id)+'" style="width:37px;height:37px;object-fit:cover;border-radius:13px">':'<span class="brandmark">'+icon("layers")+'</span>')+'<span>'+esc(state.config.shop_name||"ORMORSTORE")+'<small>'+esc(state.config.shop_tagline||"DIGITAL GOODS · MEMBER CLUB")+'</small></span>';
   const unread=(state.user&&state.unread>0)?'<span class="dot"></span>':"";
   $("#top-actions").innerHTML=(state.user?'<button class="icon-btn" data-action="page" data-page="notifications" aria-label="การแจ้งเตือน">'+icon("bell")+unread+'</button><button class="icon-btn" data-action="page" data-page="profile" aria-label="บัญชี">'+(state.user.avatar_url?'<img class="avatar" src="'+esc(state.user.avatar_url)+'">':icon("user-round"))+'</button>':'<button class="btn soft small" data-action="login">เข้าสู่ระบบ</button>');
 }
@@ -72,7 +74,7 @@ async function boot(){
 }
 function render(){
   nav();const el=$("#content");
-  if(state.page==="home")el.innerHTML=renderHome();
+  if(state.page==="home"){el.innerHTML=renderHome();applyHomeBranding(el);}
   else if(state.page==="catalog")el.innerHTML=renderCatalog();
   else if(state.page==="orders")renderOrders(el);
   else if(state.page==="profile")renderProfile(el);
@@ -88,6 +90,14 @@ function render(){
 function productCard(p){
   const image=p.image_file_id?'<img src="/api/files/'+esc(p.image_file_id)+'" alt="">':icon(p.product_type==="games"?"gamepad-2":p.product_type==="fonts"?"type":"app-window");
   return '<article class="card product-card" data-action="product" data-id="'+esc(p.id)+'"><div class="product-image">'+image+'</div><div class="product-info"><h3>'+esc(p.title)+'</h3><p>'+esc(p.description||p.category_name||"สินค้าดิจิทัล OR MORSTORE")+'</p><div class="price-row"><span class="price">'+fmt(p.price)+'</span><span class="pill">'+(p.product_type==="games"?"เติมเกม":p.product_type==="fonts"?"ฟอนต์":"แอพพรีเมียม")+'</span></div></div></article>';
+}
+function applyHomeBranding(root){
+  const v=state.home?.settings||{};
+  const title=root.querySelector(".hero h1"),description=root.querySelector(".hero-copy p"),art=root.querySelector(".hero-art");
+  if(title&&v.hero_title)title.innerHTML=esc(v.hero_title).replace(/\\n/g,"<br>");
+  if(description&&v.hero_description)description.textContent=v.hero_description;
+  if(art&&v.hero_image_file_id)art.innerHTML='<img src="/api/files/'+esc(v.hero_image_file_id)+'" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:30px">';
+  if(v.shop_notice){const notice=document.createElement("div");notice.className="notice-feature";notice.style.marginTop="16px";notice.innerHTML='<div class="notice-icon">'+icon("megaphone")+'</div><div><div class="eyebrow">แจ้งข่าวสาร</div><p>'+esc(v.shop_notice)+'</p></div>';const hero=root.querySelector(".hero");hero?.insertAdjacentElement("afterend",notice);}
 }
 function renderHome(){
   const firstNotice=state.notices.find(n=>n.is_home_first)||state.notices.find(n=>n.is_important)||state.notices[0];
@@ -480,7 +490,7 @@ async function saveContentSettings(){
   if(hero&&hero.size){const up=new FormData();up.append("scope","site");up.append("files",hero);const res=await api("/api/files",{method:"POST",body:up});payload.hero_image_file_id=res.files[0].id;}
   await api("/api/admin/settings",{method:"PUT",body:payload});
   state.config=await api("/api/config");state.home=await api("/api/home");state.products=state.home.products||[];state.notices=state.home.notices||[];
-  toast("บันทึกหน้าเว็บไซต์แล้ว");renderAdmin($("#content"));
+  toast("บันทึกหน้าเว็บไซต์แล้ว");nav();renderAdmin($("#content"));
 }
 async function saveSettingsForm(){const fd=new FormData($("#settings-form")),b=Object.fromEntries(fd.entries());["minimum_withdrawal","slip_upload_limit","payment_expiry_minutes"].forEach(k=>b[k]=Number(b[k]||0));await api("/api/admin/settings",{method:"PUT",body:b});toast("บันทึกการตั้งค่าแล้ว");renderAdmin($("#content"));}
 document.addEventListener("click",e=>{
