@@ -308,6 +308,18 @@ function renderEmailAdmin(r,logs){
   const s=r.email_status||{};
   return pageHead("อีเมลและการแจ้งเตือน","ทดสอบอีเมลและตรวจสอบประวัติการส่ง")+'<div class="card"><div class="rowcard"><div><h3>บัญชี Gmail</h3><p>ชื่อผู้ส่งและรหัสแอปสำหรับส่งอีเมล</p></div><span class="pill '+(s.gmail_user&&s.gmail_app_password?"green":"orange")+'">'+(s.gmail_user&&s.gmail_app_password?"ตั้งค่าแล้ว":"รอตั้งค่า")+'</span></div><div class="rowcard"><div><h3>เข้าสู่ระบบด้วย Google</h3><p>Client ID สำหรับหน้าเข้าสู่ระบบ</p></div><span class="pill '+(s.google_client_id?"green":"orange")+'">'+(s.google_client_id?"พร้อมใช้งาน":"รอตั้งค่า")+'</span></div><form id="test-email" class="field" style="padding-top:15px"><label>ส่งอีเมลทดสอบไปที่</label><div style="display:flex;gap:8px"><input name="email" type="email" placeholder="name@example.com" required><button class="btn">ทดสอบ</button></div></form></div><section class="section"><h2 style="font-size:16px">ประวัติการส่งอีเมล</h2><div class="card">'+(logs.length?logs.map(l=>'<div class="rowcard"><div><h3>'+esc(l.subject)+'</h3><p>'+esc(l.to_email)+' · '+dt(l.created_at)+'</p></div><span class="pill '+(l.status==="sent"?"green":"orange")+'">'+esc(l.status)+'</span></div>').join(""):'<div class="empty">ยังไม่มีประวัติการส่ง</div>')+'</div></section>';
 }
+function renderContentSettings(r){
+  const v=r.settings||{};
+  const field=(label,name,value,type="text")=>'<div class="field"><label>'+label+'</label><input name="'+name+'" type="'+type+'" value="'+esc(value??"")+'"></div>';
+  return pageHead("จัดการหน้าเว็บไซต์","ปรับแต่งหน้าแรก โลโก้ แบนเนอร์ และข้อมูลติดต่อ")+
+  '<form id="content-form" class="card"><div class="eyebrow">ข้อมูลแบรนด์</div>'+field("ชื่อร้าน","shop_name",v.shop_name)+field("คำโปรยใต้โลโก้","shop_tagline",v.shop_tagline)+
+  '<div class="formgrid"><div class="field"><label>โลโก้ร้าน</label><input name="logo_image" type="file" accept="image/*">'+(v.logo_file_id?'<img class="file-preview" style="height:82px" src="/api/files/'+esc(v.logo_file_id)+'">':"")+'</div><div class="field"><label>ภาพแบนเนอร์หน้าแรก</label><input name="hero_image" type="file" accept="image/*">'+(v.hero_image_file_id?'<img class="file-preview" style="height:82px" src="/api/files/'+esc(v.hero_image_file_id)+'">':"")+'</div></div>'+
+  '<hr class="divider"><div class="eyebrow">ข้อความหน้าแรก</div>'+field("หัวข้อหลัก","hero_title",v.hero_title)+
+  '<div class="field"><label>คำอธิบายหน้าแรก</label><textarea name="hero_description" rows="3">'+esc(v.hero_description||"")+'</textarea></div>'+
+  '<div class="field"><label>ประกาศสั้นบนหน้าแรก</label><textarea name="shop_notice" rows="2">'+esc(v.shop_notice||"")+'</textarea></div>'+
+  '<hr class="divider"><div class="eyebrow">ช่องทางติดต่อ</div>'+field("LINE / ช่องทางติดต่อ","contact_line",v.contact_line)+field("อีเมลติดต่อ","contact_email",v.contact_email,"email")+field("Facebook / เว็บไซต์","contact_facebook",v.contact_facebook)+
+  '<button class="btn" type="submit">'+icon("save")+' บันทึกหน้าเว็บไซต์</button></form>';
+}
 function renderSettings(r){
   const s=r.settings||{};
   const field=(label,name,value,type="text")=>'<div class="field"><label>'+label+'</label><input name="'+name+'" type="'+type+'" value="'+esc(value??"")+'"></div>';
@@ -460,6 +472,16 @@ async function openSupport(tid){
     modal(r.ticket.subject,body,btn("send-support-reply","ส่งข้อความ"),true);state.activeTicket=tid;
   }catch{toast(genericError)}
 }
+async function saveContentSettings(){
+  const form=$("#content-form"),fd=new FormData(form),payload={};
+  ["shop_name","shop_tagline","hero_title","hero_description","shop_notice","contact_line","contact_email","contact_facebook"].forEach(k=>payload[k]=fd.get(k)||"");
+  const logo=fd.get("logo_image"),hero=fd.get("hero_image");
+  if(logo&&logo.size){const up=new FormData();up.append("scope","site");up.append("files",logo);const res=await api("/api/files",{method:"POST",body:up});payload.logo_file_id=res.files[0].id;}
+  if(hero&&hero.size){const up=new FormData();up.append("scope","site");up.append("files",hero);const res=await api("/api/files",{method:"POST",body:up});payload.hero_image_file_id=res.files[0].id;}
+  await api("/api/admin/settings",{method:"PUT",body:payload});
+  state.config=await api("/api/config");state.home=await api("/api/home");state.products=state.home.products||[];state.notices=state.home.notices||[];
+  toast("บันทึกหน้าเว็บไซต์แล้ว");renderAdmin($("#content"));
+}
 async function saveSettingsForm(){const fd=new FormData($("#settings-form")),b=Object.fromEntries(fd.entries());["minimum_withdrawal","slip_upload_limit","payment_expiry_minutes"].forEach(k=>b[k]=Number(b[k]||0));await api("/api/admin/settings",{method:"PUT",body:b});toast("บันทึกการตั้งค่าแล้ว");renderAdmin($("#content"));}
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-action]");if(!b)return;
@@ -469,6 +491,7 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("submit",async e=>{
   if(e.target.id==="agent-bank-form"){e.preventDefault();try{const fd=new FormData(e.target);await api("/api/agent/profile",{method:"PATCH",body:Object.fromEntries(fd.entries())});toast("บันทึกบัญชีรับเงินแล้ว")}catch{toast(genericError)}}
+  if(e.target.id==="content-form"){e.preventDefault();try{await saveContentSettings()}catch{toast(genericError)}}
   if(e.target.id==="test-email"){e.preventDefault();try{const email=new FormData(e.target).get("email");const r=await api("/api/admin/email-test",{method:"POST",body:{email}});toast(r.sent?"ส่งอีเมลทดสอบแล้ว":"ยังไม่ได้ตั้งค่าการส่งอีเมล")}catch{toast(genericError)}}
   if(e.target.id==="settings-form"){e.preventDefault();try{await saveSettingsForm()}catch{toast(genericError)}}
   if(e.target.id==="support-reply"){e.preventDefault();try{const body=new FormData(e.target).get("body");await api("/api/support/"+state.activeTicket+"/message",{method:"POST",body:{body:body}});toast("ส่งข้อความแล้ว");closeModal();renderSupport($("#content"))}catch{toast(genericError)}}
