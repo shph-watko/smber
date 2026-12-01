@@ -262,8 +262,7 @@ async function adminDashboard(env){
 async function route(request,env,ctx){
   const url=new URL(request.url),path=url.pathname,method=request.method;
   if(path==="/health")return json({ok:true,name:"ORMORSTORE"});
-  if(path==="/"||path==="/index.html")return new Response(APP,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"strict-origin-when-cross-origin"}});
-  if(!path.startsWith("/api/"))return fail(404);
+  if(!path.startsWith("/api/")){if(method!=="GET"&&method!=="HEAD")return fail(404);return new Response(APP,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"strict-origin-when-cross-origin"}});}
   if(method!=="GET"&&method!=="HEAD"){const origin=request.headers.get("origin");if(origin&&origin!==url.origin)return fail(403);}
   const user=await auth(request,env);
   if(path==="/api/config"&&method==="GET")return json({shop_name:await setting(env,"shop_name","ORMORSTORE"),shop_tagline:await setting(env,"shop_tagline","PREMIUM APPS • GAME TOPUP • FONTS"),logo_file_id:await setting(env,"logo_file_id",""),google_ready:!!env.GOOGLE_CLIENT_ID,google_client_id:env.GOOGLE_CLIENT_ID||"",promptpay_number:await setting(env,"promptpay_number",""),promptpay_name:await setting(env,"promptpay_name","")});
