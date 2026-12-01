@@ -236,6 +236,7 @@ async function getFileResponse(env,user,request,fileId){
   let allowed=isAdmin(user)||file.uploaded_by===user?.id;
   if(!allowed&&can(user,"payments"))allowed=true;
   if(!allowed&&file.scope==="product"){const p=await first(env.DB,"SELECT id FROM products WHERE image_file_id=? AND is_active=1",fileId);if(p)allowed=true;}
+  if(!allowed&&file.scope==="site"){const [logo,hero]=await Promise.all([setting(env,"logo_file_id",""),setting(env,"hero_image_file_id","")]);if(fileId===logo||fileId===hero)allowed=true;}
   if(!allowed){
     const n=await first(env.DB,"SELECT n.id FROM notice_files nf JOIN notices n ON n.id=nf.notice_id WHERE nf.file_id=? AND n.is_published=1 AND (n.publish_at IS NULL OR n.publish_at<=?) AND (n.expire_at IS NULL OR n.expire_at>=?)",fileId,now(),now());
     if(n)allowed=true;
@@ -265,7 +266,7 @@ async function route(request,env,ctx){
   if(!path.startsWith("/api/"))return fail(404);
   if(method!=="GET"&&method!=="HEAD"){const origin=request.headers.get("origin");if(origin&&origin!==url.origin)return fail(403);}
   const user=await auth(request,env);
-  if(path==="/api/config"&&method==="GET")return json({shop_name:await setting(env,"shop_name","ORMORSTORE"),shop_tagline:await setting(env,"shop_tagline","PREMIUM APPS • GAME TOPUP • FONTS"),google_ready:!!env.GOOGLE_CLIENT_ID,google_client_id:env.GOOGLE_CLIENT_ID||"",promptpay_number:await setting(env,"promptpay_number",""),promptpay_name:await setting(env,"promptpay_name","")});
+  if(path==="/api/config"&&method==="GET")return json({shop_name:await setting(env,"shop_name","ORMORSTORE"),shop_tagline:await setting(env,"shop_tagline","PREMIUM APPS • GAME TOPUP • FONTS"),logo_file_id:await setting(env,"logo_file_id",""),google_ready:!!env.GOOGLE_CLIENT_ID,google_client_id:env.GOOGLE_CLIENT_ID||"",promptpay_number:await setting(env,"promptpay_number",""),promptpay_name:await setting(env,"promptpay_name","")});
   if(path==="/api/auth/google"&&method==="POST"){
     if(!env.GOOGLE_CLIENT_ID)return fail(503);
     const body=await request.json(),claims=await verifyGoogleIdToken(body.credential,env.GOOGLE_CLIENT_ID);
@@ -295,7 +296,7 @@ async function route(request,env,ctx){
   }
   if(path==="/api/home"&&method==="GET"){
     const products=await all(env.DB,"SELECT * FROM products WHERE is_active=1 ORDER BY featured DESC,sort_order ASC,created_at DESC LIMIT 8"),notices=await noticeList(env,false),categories=await all(env.DB,"SELECT * FROM categories WHERE is_active=1 ORDER BY sort_order");
-    return json({products,notices,categories,settings:{shop_notice:await setting(env,"shop_notice",""),contact_line:await setting(env,"contact_line","")}});
+    return json({products,notices,categories,settings:{shop_notice:await setting(env,"shop_notice",""),contact_line:await setting(env,"contact_line",""),contact_email:await setting(env,"contact_email",""),contact_facebook:await setting(env,"contact_facebook",""),shop_tagline:await setting(env,"shop_tagline",""),hero_title:await setting(env,"hero_title","Digital things, made simple."),hero_description:await setting(env,"hero_description","แหล่งรวมแอพพรีเมียม เติมเกม และฟอนต์ พร้อมบริการดูแลโดยทีมงาน"),hero_image_file_id:await setting(env,"hero_image_file_id",""),logo_file_id:await setting(env,"logo_file_id","")}});
   }
   if(path==="/api/products"&&method==="GET")return json({items:await productList(env,url,can(user,"products"))});
   if(path==="/api/products"&&method==="POST"){
@@ -471,7 +472,7 @@ async function route(request,env,ctx){
     return json({settings,email_status:{gmail_user:!!env.GMAIL_USER,gmail_app_password:!!env.GMAIL_APP_PASSWORD,google_client_id:!!env.GOOGLE_CLIENT_ID},owner_email:env.OWNER_EMAIL||""});
   }
   if(path==="/api/admin/settings"&&method==="PUT"){
-    const u=await requireCap(request,env,"settings"),b=await request.json(),allowed=["shop_name","shop_tagline","promptpay_number","promptpay_name","contact_line","contact_facebook","contact_email","minimum_withdrawal","slip_upload_limit","payment_expiry_minutes","shop_notice","refund_policy","purchase_terms","agent_terms","privacy_policy","service_hours"];
+    const u=await requireCap(request,env,"settings"),b=await request.json(),allowed=["shop_name","shop_tagline","promptpay_number","promptpay_name","contact_line","contact_facebook","contact_email","minimum_withdrawal","slip_upload_limit","payment_expiry_minutes","shop_notice","refund_policy","purchase_terms","agent_terms","privacy_policy","service_hours","hero_title","hero_description","hero_image_file_id","logo_file_id"];
     for(const k of allowed)if(Object.hasOwn(b,k))await putSetting(env,k,b[k]);await audit(env,u,"settings.updated","settings","shop",{});return json({ok:true});
   }
   if(path==="/api/admin/overview"&&method==="GET"){
