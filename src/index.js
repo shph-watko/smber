@@ -154,7 +154,7 @@ async function productList(env,url,admin=false){
 async function orderDetails(env,orderId){
   const order=await first(env.DB,"SELECT o.*,u.name AS customer_name,u.email AS customer_email,p.status AS payment_status,p.id AS payment_id,p.slip_file_id,p.rejection_reason FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN payments p ON p.order_id=o.id WHERE o.id=?",orderId);
   if(!order)return null;
-  order.items=await all(env.DB,"SELECT oi.*,p.product_type FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?",orderId);
+  order.items=await all(env.DB,"SELECT oi.*,p.product_type FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?",orderId);order.items=order.items.map(item=>({...item,details:parseJSON(item.details_json,{})}));
   order.delivery=await all(env.DB,"SELECT * FROM product_deliveries WHERE order_id=? ORDER BY created_at DESC",orderId);
   if(order.slip_file_id)order.slip=await first(env.DB,"SELECT id,original_name,mime_type,size_bytes FROM files WHERE id=?",order.slip_file_id);
   return order;
