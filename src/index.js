@@ -355,7 +355,7 @@ async function route(request,env,ctx){
     if(!files.length)return fail(400);const stored=[];for(const f of files)stored.push(await storeFile(env,f,u,scope));return json({ok:true,files:stored},201);
   }
   const fileMatch=path.match(/^\/api\/files\/([^/]+)$/);
-  if(fileMatch&&method==="GET"){if(!user)return fail(401);return await getFileResponse(env,user,request,fileMatch[1]);}
+  if(fileMatch&&method==="GET"){return await getFileResponse(env,user,request,fileMatch[1]);}
   if(fileMatch&&method==="DELETE"){const u=await requireCap(request,env,"notices"),file=await first(env.DB,"SELECT * FROM files WHERE id=?",fileMatch[1]);if(file){await env.FILES.delete(file.object_key);await run(env.DB,"DELETE FROM files WHERE id=?",file.id);}return json({ok:true});}
   if(path==="/api/notifications"&&method==="GET"){
     const u=await requireUser(request,env);return json({items:await all(env.DB,"SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100",u.id),unread:(await first(env.DB,"SELECT COUNT(*) AS n FROM notifications WHERE user_id=? AND read_at IS NULL",u.id))?.n||0});
