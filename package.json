@@ -1,0 +1,11 @@
+{
+  "name": "ormorstore-smber",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "npm run build && node --check dist/index.js"
+  }
+}
