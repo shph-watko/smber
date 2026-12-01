@@ -320,7 +320,7 @@ async function renderAgent(el){
 }
 function renderNoticeEditor(n){
   const attachments=n?(n.attachments||[]):[];
-  state.noticeFiles=attachments.map(f=>f.id);
+  state.noticeFiles=attachments.map(f=>f.id);state.noticeFileMeta=attachments.slice();
   const editorContent=n?n.content_html:"<h2>หัวข้อประกาศ</h2><p>เขียนรายละเอียดประกาศของคุณที่นี่...</p>";
   const toolbar=[["bold","bold"],["italic","italic"],["underline","underline"],["insertUnorderedList","list"],["insertOrderedList","list-ordered"],["formatBlock","heading"],["justifyLeft","align-left"],["justifyCenter","align-center"],["justifyRight","align-right"],["createLink","link"]];
   const tools=toolbar.map(t=>'<button type="button" title="'+t[0]+'" data-action="editor-command" data-command="'+t[0]+'">'+icon(t[1])+'</button>').join("")+'<button type="button" data-action="editor-source" title="HTML">'+icon("code")+'</button>';
@@ -328,12 +328,24 @@ function renderNoticeEditor(n){
   modal(n?"แก้ไขประกาศ":"เขียนประกาศใหม่",body,btn("preview-editor","ดูตัวอย่าง","outline")+btn("save-notice","บันทึกประกาศ"),true);
   $("#rich-editor").addEventListener("input",()=>{});
 }
-function previewEditor(){
+async function previewEditor(){
   const source=$("#html-source"),editor=$("#rich-editor"),html=source&&!source.classList.contains("hide")?source.value:editor.innerHTML;
-  const form=$("#notice-form"),fd=new FormData(form);
-  state.noticeDraft={title:fd.get("title"),summary:fd.get("summary"),content_html:html,content_text:editor.innerText||"",priority:fd.get("priority"),expire_at:fd.get("expire_at"),is_published:fd.has("is_published"),is_important:fd.has("is_important"),is_home_first:fd.has("is_home_first"),attachments:state.noticeFiles.map(id=>({id:id,original_name:"ไฟล์แนบ",mime_type:"application/octet-stream",size_bytes:0}))};
-  const title=fd.get("title")||"ตัวอย่างประกาศ",summary=fd.get("summary")||"";
-  modal("ตัวอย่างประกาศ",'<article class="notice-reader"><div class="meta">ORMORSTORE · ตัวอย่างก่อนเผยแพร่</div><h1>'+esc(title)+'</h1><p class="muted">'+esc(summary)+'</p><div class="richcontent">'+cleanHTML(html)+'</div><hr class="divider"><h3 style="font-size:13px">ไฟล์แนบที่เลือก</h3><div id="preview-files" class="smalltext">ไฟล์จะแสดงหลังบันทึก</div></article>',btn("back-editor","กลับไปแก้ไข","soft"),true);
+  const form=$("#notice-form"),fd=new FormData(form),fileInput=$("#notice-files"),pending=Array.from(fileInput.files||[]);
+  try{
+    if(pending.length){
+      const up=new FormData();up.append("scope","notice");pending.forEach(f=>up.append("files",f));
+      const result=await api("/api/files",{method:"POST",body:up});
+      state.noticeFiles=state.noticeFiles.concat(result.files.map(f=>f.id));
+      state.noticeFileMeta=(state.noticeFileMeta||[]).concat(result.files.map(f=>({id:f.id,original_name:f.name,mime_type:f.mime_type,size_bytes:f.size_bytes})));
+      fileInput.value="";
+      toast("ไฟล์แนบพร้อมพรีวิวแล้ว");
+    }
+    const attachments=state.noticeFileMeta||[];
+    state.noticeDraft={title:fd.get("title"),summary:fd.get("summary"),content_html:html,content_text:editor.innerText||"",priority:fd.get("priority"),expire_at:fd.get("expire_at"),is_published:fd.has("is_published"),is_important:fd.has("is_important"),is_home_first:fd.has("is_home_first"),attachments:attachments};
+    const title=fd.get("title")||"ตัวอย่างประกาศ",summary=fd.get("summary")||"";
+    const files=attachments.map(f=>'<div class="attachment"><div style="display:flex;align-items:center;gap:9px"><div class="fileico">'+icon(f.mime_type==="application/pdf"?"file-pdf":"file")+'</div><div><b>'+esc(f.original_name)+'</b><div class="smalltext">'+Math.ceil((f.size_bytes||0)/1024)+' KB</div></div></div><div class="row-actions">'+(f.mime_type==="application/pdf"?'<button class="btn small outline" data-action="preview-pdf" data-id="'+esc(f.id)+'">พรีวิว</button>':"")+'<a class="btn small soft" href="/api/files/'+esc(f.id)+'" target="_blank" rel="noopener">ดาวน์โหลด</a></div></div>').join("");
+    modal("ตัวอย่างประกาศ",'<article class="notice-reader"><div class="meta">ORMORSTORE · ตัวอย่างก่อนเผยแพร่</div><h1>'+esc(title)+'</h1><p class="muted">'+esc(summary)+'</p><div class="richcontent">'+cleanHTML(html)+'</div><hr class="divider"><h3 style="font-size:13px">ไฟล์แนบที่เลือก</h3>'+(files||'<p class="smalltext">ไม่มีไฟล์แนบ</p>')+'</article>',btn("back-editor","กลับไปแก้ไข","soft"),true);
+  }catch{toast(genericError)}
 }
 async function saveNotice(){
   const form=$("#notice-form"),fd=new FormData(form),src=$("#html-source"),editor=$("#rich-editor");
