@@ -333,7 +333,24 @@ function renderContentSettings(r){
 function renderSettings(r){
   const s=r.settings||{};
   const field=(label,name,value,type="text")=>'<div class="field"><label>'+label+'</label><input name="'+name+'" type="'+type+'" value="'+esc(value??"")+'"></div>';
-  return pageHead("ตั้งค่าร้านค้า","แก้ไขข้อมูลร้านและข้อมูลรับชำระเงิน")+'<form id="settings-form" class="card"><div class="eyebrow">ข้อมูลร้านค้า</div>'+field("ชื่อร้าน","shop_name",s.shop_name)+field("คำโปรยร้าน","shop_tagline",s.shop_tagline)+field("ประกาศสั้นหน้าแรก","shop_notice",s.shop_notice)+field("อีเมลติดต่อ","contact_email",s.contact_email,"email")+field("LINE / ช่องทางติดต่อ","contact_line",s.contact_line)+field("Facebook","contact_facebook",s.contact_facebook)+'<hr class="divider"><div class="eyebrow">การชำระเงิน</div>'+field("หมายเลขพร้อมเพย์","promptpay_number",s.promptpay_number)+field("ชื่อบัญชีรับเงิน","promptpay_name",s.promptpay_name)+field("ยอดถอนขั้นต่ำตัวแทน (บาท)","minimum_withdrawal",s.minimum_withdrawal,"number")+field("จำนวนครั้งที่ส่งสลิปได้","slip_upload_limit",s.slip_upload_limit,"number")+field("เวลาชำระเงิน (นาที)","payment_expiry_minutes",s.payment_expiry_minutes,"number")+'<button class="btn" type="submit">'+icon("save")+' บันทึกการตั้งค่า</button></form><p class="smalltext" style="margin-top:12px">ข้อมูลลับของบัญชี Google และ Gmail จัดเก็บแยกจากค่าหน้านี้เพื่อไม่ให้แสดงบนเว็บไซต์</p>';
+  const area=(label,name,value)=>'<div class="field"><label>'+label+'</label><textarea name="'+name+'" rows="4">'+esc(value||"")+'</textarea></div>';
+  return pageHead("ตั้งค่าร้านค้า","ข้อมูลร้าน การรับชำระเงิน และนโยบายบริการ")+
+  '<form id="settings-form" class="card"><div class="eyebrow">ข้อมูลร้านค้า</div>'+
+  field("ชื่อร้าน","shop_name",s.shop_name)+field("คำโปรยร้าน","shop_tagline",s.shop_tagline)+field("ประกาศสั้นหน้าแรก","shop_notice",s.shop_notice)+
+  field("อีเมลติดต่อ","contact_email",s.contact_email,"email")+field("LINE / ช่องทางติดต่อ","contact_line",s.contact_line)+field("Facebook","contact_facebook",s.contact_facebook)+
+  '<hr class="divider"><div class="eyebrow">การชำระเงิน</div>'+
+  field("หมายเลขพร้อมเพย์","promptpay_number",s.promptpay_number)+field("ชื่อบัญชีรับเงิน","promptpay_name",s.promptpay_name)+
+  field("ยอดถอนขั้นต่ำตัวแทน (บาท)","minimum_withdrawal",s.minimum_withdrawal,"number")+
+  field("จำนวนครั้งที่ส่งสลิปได้","slip_upload_limit",s.slip_upload_limit,"number")+
+  field("เวลาชำระเงิน (นาที)","payment_expiry_minutes",s.payment_expiry_minutes,"number")+
+  '<hr class="divider"><div class="eyebrow">เงื่อนไขและนโยบาย</div>'+
+  area("เงื่อนไขการซื้อสินค้า","purchase_terms",s.purchase_terms)+
+  area("นโยบายการคืนเงิน","refund_policy",s.refund_policy)+
+  area("เงื่อนไขตัวแทนจำหน่าย","agent_terms",s.agent_terms)+
+  area("นโยบายความเป็นส่วนตัว","privacy_policy",s.privacy_policy)+
+  field("เวลาให้บริการ","service_hours",s.service_hours)+
+  '<button class="btn" type="submit">'+icon("save")+' บันทึกการตั้งค่า</button></form>'+
+  '<p class="smalltext" style="margin-top:12px">ข้อมูลลับของบัญชี Google และ Gmail จัดเก็บแยกจากค่าหน้านี้เพื่อไม่ให้แสดงบนเว็บไซต์</p>';
 }
 async function renderSupport(el){
   el.innerHTML=pageHead("ติดต่อร้านค้า","แจ้งปัญหาและติดตามการตอบกลับ",btn("new-ticket",icon("plus")+" แจ้งปัญหา","small"))+'<div class="card empty">'+icon("loader-circle")+'<strong>กำลังโหลดข้อความ</strong></div>';
