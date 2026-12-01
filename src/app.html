@@ -117,7 +117,7 @@ function renderMore(){
     ["admin-support","headset","บริการลูกค้า"],["admin-staff","user-cog","พนักงานและสิทธิ์"],["admin-email","mail","อีเมลและแจ้งเตือน"],
     ["admin-settings","settings-2","ตั้งค่าร้านค้า"],["admin-audit","clipboard-list","ประวัติการทำรายการ"]
   ];
-  let list=common.concat(state.user&&state.user.role==="agent"?agent:[]);
+  let list=common.concat(state.user?agent:[]);
   if(state.user&&["owner","admin","finance","fulfillment","support","product_manager"].includes(state.user.role))list=list.concat(admin.filter(x=>x[0]!=="admin-settings"||["owner","admin"].includes(state.user.role)));
   return pageHead("เมนูทั้งหมด","รวมเมนูบริการและการจัดการบัญชี")+
   '<div class="menu-grid">'+list.map(m=>'<button class="menu-card" data-action="page" data-page="'+m[0]+'">'+icon(m[1])+'<span>'+m[2]+'</span>'+icon("chevron-right")+'</button>').join("")+'</div>'+
@@ -315,7 +315,7 @@ async function renderAgent(el){
   try{
     const r=await api("/api/agent/overview"),p=r.profile;
     if(!p){el.innerHTML=pageHead("ระบบตัวแทน","สมัครเพื่อรับราคาพิเศษและสิทธิ์ตัวแทน")+'<div class="card"><h2 style="font-size:18px">สมัครเป็นตัวแทน OR MORSTORE</h2><p class="muted">ส่งคำขอให้ร้านตรวจสอบก่อนเริ่มใช้งานระบบตัวแทน</p>'+btn("agent-apply","ส่งคำขอสมัครตัวแทน")+'</div>';return;}
-    el.innerHTML=pageHead("ระบบตัวแทน","ติดตามยอดขาย กำไร และการถอนเงิน")+'<div class="statgrid"><div class="stat"><span>ยอดขายที่สำเร็จ</span><strong>'+fmt(r.sales?.total)+'</strong></div><div class="stat"><span>รายได้รวม</span><strong>'+fmt(r.earned)+'</strong></div><div class="stat"><span>ยอดพร้อมถอน</span><strong>'+fmt(r.available)+'</strong></div><div class="stat"><span>ถอนแล้ว</span><strong>'+fmt(r.paid)+'</strong></div></div><section class="section card"><div class="rowcard"><div><span class="smalltext">สถานะตัวแทน</span><h3>'+esc(p.status)+'</h3></div><span class="pill">'+esc(p.level)+'</span></div><div class="field"><label>รหัสแนะนำของคุณ</label><div style="display:flex;gap:8px"><input id="agent-code" readonly value="'+esc(p.ref_code)+'"><button class="btn soft" data-action="copy-agent">คัดลอก</button></div></div><div class="field"><label>บัญชีรับเงิน (กรอกกับแอดมินเพื่อผูกบัญชี)</label><p class="smalltext">ระบบจะเปิดให้ถอนเงินได้เมื่อร้านอนุมัติบัญชีรับเงิน</p></div></section><section class="section">'+btn("new-withdrawal","ขอถอนเงิน","soft")+'</section><section class="section"><h2 style="font-size:16px">ประวัติถอนเงิน</h2><div class="card">'+(r.withdrawals||[]).map(w=>'<div class="rowcard"><div><h3>'+fmt(w.amount)+'</h3><p>'+dt(w.created_at)+'</p></div><span class="pill">'+esc(w.status)+'</span></div>').join("")+'</div></section>';
+    el.innerHTML=pageHead("ระบบตัวแทน","ติดตามยอดขาย กำไร และการถอนเงิน")+'<div class="statgrid"><div class="stat"><span>ยอดขายที่สำเร็จ</span><strong>'+fmt(r.sales?.total)+'</strong></div><div class="stat"><span>รายได้รวม</span><strong>'+fmt(r.earned)+'</strong></div><div class="stat"><span>ยอดพร้อมถอน</span><strong>'+fmt(r.available)+'</strong></div><div class="stat"><span>ถอนแล้ว</span><strong>'+fmt(r.paid)+'</strong></div></div><section class="section card"><div class="rowcard"><div><span class="smalltext">สถานะตัวแทน</span><h3>'+esc(p.status)+'</h3></div><span class="pill">'+esc(p.level)+'</span></div><div class="field"><label>รหัสแนะนำของคุณ</label><div style="display:flex;gap:8px"><input id="agent-code" readonly value="'+esc(p.ref_code)+'"><button class="btn soft" data-action="copy-agent">คัดลอก</button></div></div><form id="agent-bank-form"><div class="eyebrow">บัญชีรับเงินตัวแทน</div><div class="field"><label>ธนาคาร / ช่องทางรับเงิน</label><input name="bank_name" value="'+esc(p.bank_name||"")+'" placeholder="เช่น ธนาคารกสิกรไทย" required></div><div class="field"><label>เลขที่บัญชี</label><input name="bank_account" value="'+esc(p.bank_account||"")+'" placeholder="ระบุเลขบัญชี" required></div><div class="field"><label>ชื่อบัญชี</label><input name="bank_account_name" value="'+esc(p.bank_account_name||"")+'" placeholder="ชื่อเจ้าของบัญชี" required></div><button class="btn soft" type="submit">'+icon("save")+' บันทึกบัญชีรับเงิน</button></form></section><section class="section">'+btn("new-withdrawal","ขอถอนเงิน","soft")+'</section><section class="section"><h2 style="font-size:16px">ประวัติถอนเงิน</h2><div class="card">'+(r.withdrawals||[]).map(w=>'<div class="rowcard"><div><h3>'+fmt(w.amount)+'</h3><p>'+dt(w.created_at)+'</p></div><span class="pill">'+esc(w.status)+'</span></div>').join("")+'</div></section>';
   }catch{el.innerHTML=pageHead("ระบบตัวแทน","")+'<div class="card empty">'+genericError+'</div>'}
 }
 function renderNoticeEditor(n){
@@ -330,7 +330,9 @@ function renderNoticeEditor(n){
 }
 function previewEditor(){
   const source=$("#html-source"),editor=$("#rich-editor"),html=source&&!source.classList.contains("hide")?source.value:editor.innerHTML;
-  const title=$("#notice-form [name=title]").value||"ตัวอย่างประกาศ",summary=$("#notice-form [name=summary]").value||"";
+  const form=$("#notice-form"),fd=new FormData(form);
+  state.noticeDraft={title:fd.get("title"),summary:fd.get("summary"),content_html:html,content_text:editor.innerText||"",priority:fd.get("priority"),expire_at:fd.get("expire_at"),is_published:fd.has("is_published"),is_important:fd.has("is_important"),is_home_first:fd.has("is_home_first"),attachments:state.noticeFiles.map(id=>({id:id,original_name:"ไฟล์แนบ",mime_type:"application/octet-stream",size_bytes:0}))};
+  const title=fd.get("title")||"ตัวอย่างประกาศ",summary=fd.get("summary")||"";
   modal("ตัวอย่างประกาศ",'<article class="notice-reader"><div class="meta">ORMORSTORE · ตัวอย่างก่อนเผยแพร่</div><h1>'+esc(title)+'</h1><p class="muted">'+esc(summary)+'</p><div class="richcontent">'+cleanHTML(html)+'</div><hr class="divider"><h3 style="font-size:13px">ไฟล์แนบที่เลือก</h3><div id="preview-files" class="smalltext">ไฟล์จะแสดงหลังบันทึก</div></article>',btn("back-editor","กลับไปแก้ไข","soft"),true);
 }
 async function saveNotice(){
@@ -384,7 +386,7 @@ async function runSimple(action,button){
     else if(action==="editor-command"){const cmd=button.dataset.command;$("#rich-editor").focus();if(cmd==="formatBlock")document.execCommand(cmd,false,"h2");else if(cmd==="createLink"){const u=prompt("ใส่ลิงก์");if(u)document.execCommand(cmd,false,u);}else document.execCommand(cmd,false,null);}
     else if(action==="editor-source"){const e=$("#rich-editor"),s=$("#html-source");if(s.classList.contains("hide")){s.value=e.innerHTML;s.classList.remove("hide");e.classList.add("hide");}else{e.innerHTML=s.value;s.classList.add("hide");e.classList.remove("hide");}}
     else if(action==="preview-editor")previewEditor();
-    else if(action==="back-editor"){closeModal();const all=state.adminData.notices||[];renderNoticeEditor(state.editNoticeId?all.find(n=>n.id===state.editNoticeId):null);}
+    else if(action==="back-editor"){closeModal();const all=state.adminData.notices||[];renderNoticeEditor(state.noticeDraft|| (state.editNoticeId?all.find(n=>n.id===state.editNoticeId):null));}
     else if(action==="save-notice")saveNotice();
     else if(action==="new-product"){const c=await api("/api/categories");renderProductForm(null,c.items||[]);}
     else if(action==="edit-product"){const p=(state.adminData.products||[]).find(x=>x.id===button.dataset.id),c=await api("/api/categories");renderProductForm(p,c.items||[]);state.editProductId=p.id;}
@@ -439,6 +441,7 @@ document.addEventListener("click",e=>{
   runSimple(b.dataset.action,b);
 });
 document.addEventListener("submit",async e=>{
+  if(e.target.id==="agent-bank-form"){e.preventDefault();try{const fd=new FormData(e.target);await api("/api/agent/profile",{method:"PATCH",body:Object.fromEntries(fd.entries())});toast("บันทึกบัญชีรับเงินแล้ว")}catch{toast(genericError)}}
   if(e.target.id==="test-email"){e.preventDefault();try{const email=new FormData(e.target).get("email");const r=await api("/api/admin/email-test",{method:"POST",body:{email}});toast(r.sent?"ส่งอีเมลทดสอบแล้ว":"ยังไม่ได้ตั้งค่าการส่งอีเมล")}catch{toast(genericError)}}
   if(e.target.id==="settings-form"){e.preventDefault();try{await saveSettingsForm()}catch{toast(genericError)}}
   if(e.target.id==="support-reply"){e.preventDefault();try{const body=new FormData(e.target).get("body");await api("/api/support/"+state.activeTicket+"/message",{method:"POST",body:{body:body}});toast("ส่งข้อความแล้ว");closeModal();renderSupport($("#content"))}catch{toast(genericError)}}
