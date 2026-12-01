@@ -342,6 +342,14 @@ async function route(request,env,ctx){
   }
   if(productMatch&&method==="DELETE"){const u=await requireCap(request,env,"products"),pid=productMatch[1];await run(env.DB,"UPDATE products SET is_active=0,updated_at=? WHERE id=?",now(),pid);await audit(env,u,"product.archived","product",pid,{});return json({ok:true});}
   if(path==="/api/categories"&&method==="GET")return json({items:await all(env.DB,"SELECT * FROM categories ORDER BY sort_order")});
+  const categoryMatch=path.match(/^\/api\/categories\/([^/]+)$/);
+  if(categoryMatch&&method==="PATCH"){
+    const u=await requireCap(request,env,"products"),b=await request.json(),old=await first(env.DB,"SELECT * FROM categories WHERE id=?",categoryMatch[1]);
+    if(!old)return fail(404);
+    await run(env.DB,"UPDATE categories SET name=?,slug=?,kind=?,sort_order=?,is_active=? WHERE id=?",String(b.name??old.name),String(b.slug??old.slug),String(b.kind??old.kind),Number(b.sort_order??old.sort_order),b.is_active===undefined?old.is_active:(b.is_active?1:0),old.id);
+    await audit(env,u,"category.updated","category",old.id,{});
+    return json({ok:true});
+  }
   if(path==="/api/categories"&&method==="POST"){
     const u=await requireCap(request,env,"products"),b=await request.json(),cid=id();await run(env.DB,"INSERT INTO categories(id,name,slug,kind,sort_order,is_active,created_at) VALUES(?,?,?,?,?,?,?)",cid,String(b.name||"หมวดหมู่"),String(b.slug||b.name||cid).toLowerCase().replace(/[^a-z0-9ก-๙-]/g,"-"),b.kind||"apps",Number(b.sort_order)||0,1,now());
     await audit(env,u,"category.created","category",cid,{});return json({ok:true,id:cid});
@@ -485,6 +493,18 @@ async function route(request,env,ctx){
     await notify(env,ctx,a.user_id,"อัปเดตสถานะตัวแทน","สถานะตัวแทนของคุณ: "+status,"agent","/agent");await audit(env,u,"agent."+status,"agent",a.id,{});return json({ok:true});
   }
   if(path==="/api/admin/staff"&&method==="GET"){await requireCap(request,env,"staff");return json({items:await all(env.DB,"SELECT * FROM staff_roles ORDER BY created_at DESC")});}
+  const staffMatch=path.match(/^\/api\/admin\/staff\/([^/]+)$/);
+  if(staffMatch&&method==="PATCH"){
+    const u=await requireCap(request,env,"staff"),b=await request.json(),old=await first(env.DB,"SELECT * FROM staff_roles WHERE id=?",staffMatch[1]);
+    if(!old)return fail(404);
+    const role=b.role??old.role;
+    if(!["admin","finance","fulfillment","support","product_manager"].includes(role))return fail(400);
+    const active=b.is_active===undefined?old.is_active:(b.is_active?1:0);
+    await run(env.DB,"UPDATE staff_roles SET role=?,is_active=?,permissions_json=? WHERE id=?",role,active,JSON.stringify(b.permissions??parseJSON(old.permissions_json,[])),old.id);
+    await run(env.DB,"UPDATE users SET role=?,updated_at=? WHERE email=? COLLATE NOCASE AND role!='owner'",active?role:"customer",now(),old.email);
+    await audit(env,u,"staff.updated","staff",old.id,{role,is_active:active});
+    return json({ok:true});
+  }
   if(path==="/api/admin/staff"&&method==="POST"){
     const u=await requireCap(request,env,"staff"),b=await request.json(),email=String(b.email||"").trim().toLowerCase(),role=String(b.role||"support");
     if(!email.includes("@")||!["admin","finance","fulfillment","support","product_manager"].includes(role))return fail();
@@ -509,6 +529,17 @@ async function route(request,env,ctx){
     await audit(env,u,"expense.created","expense",eid,{amount:b.amount});return json({ok:true,id:eid});
   }
   if(path==="/api/admin/coupons"&&method==="GET"){await requireCap(request,env,"products");return json({items:await all(env.DB,"SELECT * FROM coupons ORDER BY created_at DESC")});}
+  const couponMatch=path.match(/^\/api\/admin\/coupons\/([^/]+)$/);
+  if(couponMatch&&method==="PATCH"){
+    const u=await requireCap(request,env,"products"),b=await request.json(),old=await first(env.DB,"SELECT * FROM coupons WHERE id=?",couponMatch[1]);
+    if(!old)return fail(404);
+    await run(env.DB,"UPDATE coupons SET is_active=?,discount_type=?,discount_value=?,min_total=?,max_discount=?,usage_limit=?,start_at=?,end_at=? WHERE id=?",
+      b.is_active===undefined?old.is_active:(b.is_active?1:0),b.discount_type??old.discount_type,b.discount_value===undefined?old.discount_value:money(b.discount_value),
+      b.min_total===undefined?old.min_total:money(b.min_total),b.max_discount===undefined?old.max_discount:(b.max_discount===""?null:money(b.max_discount)),
+      b.usage_limit===undefined?old.usage_limit:(b.usage_limit?Number(b.usage_limit):null),Object.hasOwn(b,"start_at")?b.start_at:old.start_at,Object.hasOwn(b,"end_at")?b.end_at:old.end_at,old.id);
+    await audit(env,u,"coupon.updated","coupon",old.id,{});
+    return json({ok:true});
+  }
   if(path==="/api/admin/coupons"&&method==="POST"){
     const u=await requireCap(request,env,"products"),b=await request.json(),cid=id();await run(env.DB,"INSERT INTO coupons(id,code,discount_type,discount_value,min_total,max_discount,usage_limit,start_at,end_at,product_ids_json,is_active,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",cid,String(b.code||"").toUpperCase(),b.discount_type||"fixed",money(b.discount_value),money(b.min_total),b.max_discount===undefined||b.max_discount===""?null:money(b.max_discount),b.usage_limit?Number(b.usage_limit):null,b.start_at||null,b.end_at||null,JSON.stringify(b.product_ids||[]),b.is_active===false?0:1,now());
     await audit(env,u,"coupon.created","coupon",cid,{});return json({ok:true,id:cid});
@@ -528,6 +559,17 @@ async function route(request,env,ctx){
   if(path==="/api/support"&&method==="POST"){
     const u=await requireUser(request,env),b=await request.json(),tid=id();await run(env.DB,"INSERT INTO support_tickets(id,user_id,order_id,subject,status,created_at,updated_at) VALUES(?,?,?,?,'open',?,?)",tid,u.id,b.order_id||null,String(b.subject||"สอบถามการให้บริการ").slice(0,180),now(),now());
     await run(env.DB,"INSERT INTO support_messages(id,ticket_id,user_id,body,created_at) VALUES(?,?,?,?,?)",id(),tid,u.id,String(b.message||"").slice(0,4000),now());await notifyAdmins(env,"มีข้อความติดต่อใหม่",String(b.subject||"ข้อความจากลูกค้า"),"/support",ctx);return json({ok:true,id:tid},201);
+  }
+  const supportStatusMatch=path.match(/^\/api\/support\/([^/]+)$/);
+  if(supportStatusMatch&&method==="PATCH"){
+    const u=await requireUser(request,env),ticket=await first(env.DB,"SELECT * FROM support_tickets WHERE id=?",supportStatusMatch[1]);
+    if(!ticket||(ticket.user_id!==u.id&&!can(u,"support")))return fail(404);
+    const b=await request.json(),status=String(b.status||"");
+    if(!["open","waiting","resolved"].includes(status))return fail(400);
+    if(ticket.user_id!==u.id&&!can(u,"support"))return fail(403);
+    await run(env.DB,"UPDATE support_tickets SET status=?,updated_at=? WHERE id=?",status,now(),ticket.id);
+    await audit(env,u,"support.status_updated","support_ticket",ticket.id,{status});
+    return json({ok:true});
   }
   const supportMatch=path.match(/^\/api\/support\/([^/]+)$/);
   if(supportMatch&&method==="GET"){
