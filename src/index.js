@@ -54,7 +54,7 @@ async function verifyGoogleIdToken(token, clientId) {
   if (parts.length !== 3) throw new Error("AUTH");
   const header = JSON.parse(decodeB64urlText(parts[0]));
   const claims = JSON.parse(decodeB64urlText(parts[1]));
-  if (!header.kid || claims.aud !== clientId || !["https://accounts.google.com","accounts.google.com"].includes(claims.iss) ||
+  if (!header.kid || header.alg !== "RS256" || claims.aud !== clientId || !["https://accounts.google.com","accounts.google.com"].includes(claims.iss) ||
       Number(claims.exp) <= Math.floor(Date.now()/1000) || Number(claims.iat) > Math.floor(Date.now()/1000)+60 ||
       claims.email_verified !== true || !claims.sub || !claims.email) throw new Error("AUTH");
   const response = await fetch("https://www.googleapis.com/oauth2/v3/certs", { cf: { cacheTtl: 3600, cacheEverything: true } });
@@ -268,8 +268,9 @@ async function route(request,env,ctx){
     const body=await request.json(),claims=await verifyGoogleIdToken(body.credential,env.GOOGLE_CLIENT_ID);
     let found=await first(env.DB,"SELECT * FROM users WHERE google_sub=?",claims.sub);
     const staff=await first(env.DB,"SELECT role,is_active FROM staff_roles WHERE email=? COLLATE NOCASE",claims.email);
+    const agentProfile=await first(env.DB,"SELECT status FROM agent_profiles WHERE user_id=?",found?.id||"");
     const ownerEmail=String(env.OWNER_EMAIL||"").toLowerCase();
-    const role=(claims.email.toLowerCase()===ownerEmail&&ownerEmail)?"owner":(staff?.is_active?staff.role:"customer");
+    const role=(claims.email.toLowerCase()===ownerEmail&&ownerEmail)?"owner":(staff?.is_active?staff.role:(agentProfile?.status==="approved"?"agent":"customer"));
     if(!found){
       found={id:id(),google_sub:claims.sub,email:claims.email.toLowerCase(),name:claims.name||claims.given_name||"สมาชิก",avatar_url:claims.picture||"",role:role,is_active:1};
       await run(env.DB,"INSERT INTO users(id,google_sub,email,name,avatar_url,role,is_active,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)",found.id,found.google_sub,found.email,found.name,found.avatar_url,found.role,now(),now());
@@ -326,12 +327,12 @@ async function route(request,env,ctx){
   if(path==="/api/orders"&&method==="POST"){const u=await requireUser(request,env);return json({ok:true,order:await createOrder(env,u,await request.json(),ctx)},201);}
   const orderMatch=path.match(/^\/api\/orders\/([^/]+)$/);
   if(orderMatch&&method==="GET"){
-    const u=await requireUser(request,env),o=await orderDetails(env,orderMatch[1]);if(!o||(o.user_id!==u.id&&!can(u,"orders")&&o.agent_id!==u.id))return fail(404);return json({order:o});
+    const u=await requireUser(request,env),o=await orderDetails(env,orderMatch[1]);if(!o||(o.user_id!==u.id&&!can(u,"orders")&&!can(u,"payments")&&o.agent_id!==u.id))return fail(404);return json({order:o});
   }
   const slipMatch=path.match(/^\/api\/orders\/([^/]+)\/slip$/);
   if(slipMatch&&method==="POST"){const u=await requireUser(request,env);return json(await uploadSlip(request,env,u,slipMatch[1],ctx));}
   const actionMatch=path.match(/^\/api\/orders\/([^/]+)\/action$/);
-  if(actionMatch&&method==="POST"){const u=await requireCap(request,env,"orders");return json(await handleOrderAction(env,ctx,u,actionMatch[1],await request.json()));}
+  if(actionMatch&&method==="POST"){const b=await request.json(),u=await requireCap(request,env,["verify_payment","reject_payment"].includes(b.action)?"payments":"orders");return json(await handleOrderAction(env,ctx,u,actionMatch[1],b));}
   if(path==="/api/notices"&&method==="GET"){const u=await auth(request,env);return json({items:await noticeList(env,can(u,"notices"))});}
   if(path==="/api/notices"&&method==="POST"){
     const u=await requireCap(request,env,"notices"),b=await request.json(),nid=id(),t=now();
@@ -421,6 +422,9 @@ async function route(request,env,ctx){
   const userMatch=path.match(/^\/api\/admin\/users\/([^/]+)$/);
   if(userMatch&&method==="PATCH"){
     const u=await requireCap(request,env,"users"),b=await request.json(),target=await first(env.DB,"SELECT * FROM users WHERE id=?",userMatch[1]);if(!target||target.role==="owner")return fail(403);
+    if(b.role!==undefined&&!isAdmin(u))return fail(403);
+    const allowedRoles=["customer","agent","support","fulfillment","finance","product_manager","admin"];
+    if(b.role!==undefined&&!allowedRoles.includes(b.role))return fail(400);
     await run(env.DB,"UPDATE users SET name=?,is_active=?,role=?,updated_at=? WHERE id=?",String(b.name??target.name),b.is_active===undefined?target.is_active:(b.is_active?1:0),b.role??target.role,now(),target.id);
     await audit(env,u,"user.updated","user",target.id,{role:b.role});return json({ok:true});
   }
