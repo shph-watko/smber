@@ -30,10 +30,11 @@ function cookieValue(request, name) {
 function setCookie(token) { return "ormor_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"; }
 function clearCookie() { return "ormor_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"; }
 function randomToken() { const bytes = crypto.getRandomValues(new Uint8Array(32)); return [...bytes].map(x => x.toString(16).padStart(2,"0")).join(""); }
+async function hashToken(token) { const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
 async function auth(request, env) {
   const token = cookieValue(request, "ormor_session");
   if (!token) return null;
-  return await first(env.DB, "SELECT u.id,u.google_sub,u.email,u.name,u.avatar_url,u.role,u.is_active,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.is_active=1", token, now());
+  return await first(env.DB, "SELECT u.id,u.google_sub,u.email,u.name,u.avatar_url,u.role,u.is_active,u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.is_active=1", await hashToken(token), now());
 }
 async function requireUser(request, env) { const u = await auth(request, env); if (!u) throw new Error("AUTH"); return u; }
 async function requireCap(request, env, capability) { const u = await requireUser(request, env); if (!can(u, capability)) throw new Error("DENIED"); return u; }
@@ -168,7 +169,7 @@ async function createOrder(env,user,body,ctx){
     const p=await first(env.DB,"SELECT * FROM products WHERE id=? AND is_active=1",input.product_id);if(!p)throw new Error("PRODUCT");
     const qty=Math.max(1,Math.min(50,Math.floor(Number(input.quantity)||1)));if(p.stock>=0&&p.stock<qty)throw new Error("STOCK");
     const unit=money(p.price),line=money(unit*qty),margin=agentId?Math.max(0,money(p.price-p.agent_price)):0;total+=line;
-    items.push({id:id(),product_id:p.id,title:p.title,quantity:qty,unit_price:unit,line_total:line,agent_margin:margin,details:input.details||{}});
+    items.push({id:id(),product_id:p.id,title:p.title,quantity:qty,unit_price:unit,line_total:line,agent_margin:margin,details:input.details||{},stock:p.stock});
   }
   let discount=0,coupon=null;
   if(body.coupon_code){
@@ -178,8 +179,12 @@ async function createOrder(env,user,body,ctx){
     if(coupon){discount=coupon.discount_type==="percent"?total*coupon.discount_value/100:coupon.discount_value;if(coupon.max_discount!==null)discount=Math.min(discount,coupon.max_discount);discount=money(Math.min(total,discount));}
   }
   total=money(Math.max(0,total-discount));
-  await run(env.DB,"INSERT INTO orders(id,order_code,user_id,agent_id,status,total_amount,discount_amount,coupon_code,customer_data_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",orderId,orderCode,user.id,agentId,"pending_payment",total,discount,coupon?.code||null,JSON.stringify(body.customer_data||{}),now(),now());
-  for(const it of items)await run(env.DB,"INSERT INTO order_items(id,order_id,product_id,title,quantity,unit_price,line_total,agent_margin,details_json) VALUES(?,?,?,?,?,?,?,?,?)",it.id,orderId,it.product_id,it.title,it.quantity,it.unit_price,it.line_total,it.agent_margin,JSON.stringify(it.details));
+  const reserved=[];
+  for(const it of items){if(it.stock>=0){const result=await run(env.DB,"UPDATE products SET stock=stock-?,updated_at=? WHERE id=? AND is_active=1 AND stock>=?",it.quantity,now(),it.product_id,it.quantity);if(!result.meta?.changes){for(const prev of reserved)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=?",prev.quantity,now(),prev.product_id);throw new Error("STOCK");}reserved.push(it);}}
+  try{
+    await run(env.DB,"INSERT INTO orders(id,order_code,user_id,agent_id,status,total_amount,discount_amount,coupon_code,customer_data_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",orderId,orderCode,user.id,agentId,"pending_payment",total,discount,coupon?.code||null,JSON.stringify(body.customer_data||{}),now(),now());
+    for(const it of items)await run(env.DB,"INSERT INTO order_items(id,order_id,product_id,title,quantity,unit_price,line_total,agent_margin,details_json) VALUES(?,?,?,?,?,?,?,?,?)",it.id,orderId,it.product_id,it.title,it.quantity,it.unit_price,it.line_total,it.agent_margin,JSON.stringify(it.details));
+  }catch(error){for(const prev of reserved)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=?",prev.quantity,now(),prev.product_id);throw error;}
   await run(env.DB,"INSERT INTO payments(id,order_id,amount,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",id(),orderId,total,"unpaid",now(),now());
   if(coupon){await run(env.DB,"UPDATE coupons SET used_count=used_count+1 WHERE id=?",coupon.id);await run(env.DB,"INSERT INTO coupon_uses(id,coupon_id,user_id,order_id,discount_amount,created_at) VALUES(?,?,?,?,?,?)",id(),coupon.id,user.id,orderId,discount,now());}
   await audit(env,user,"order.created","order",orderId,{order_code:orderCode,total});
@@ -226,9 +231,10 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
   }else if(action==="complete"){
     status="completed";title="ดำเนินการเรียบร้อยแล้ว";msg="คำสั่งซื้อ "+order.order_code+" ดำเนินการเรียบร้อยแล้ว";
     if(order.status!=="completed"&&order.status!=="game_topup_success"){await run(env.DB,"UPDATE orders SET completed_at=? WHERE id=?",now(),orderId);if(order.agent_id){const earned=money(order.items.reduce((s,it)=>s+(Number(it.agent_margin)||0)*Number(it.quantity),0));if(earned>0)await run(env.DB,"INSERT INTO agent_earnings(id,agent_user_id,order_id,amount,status,created_at) VALUES(?,?,?,?,?,?)",id(),order.agent_id,orderId,earned,"available",now());}}
-  }else if(action==="cancel"){status="cancelled";title="คำสั่งซื้อถูกยกเลิก";msg=String(body.reason||"คำสั่งซื้อถูกยกเลิกโดยร้านค้า");}
+  }else if(action==="cancel"){status="cancelled";title="คำสั่งซื้อถูกยกเลิก";msg=String(body.reason||"คำสั่งซื้อถูกยกเลิกโดยร้านค้า");if(!["cancelled","refunded"].includes(order.status)){for(const item of order.items)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock>=0",item.quantity,now(),item.product_id);}}
   else if(action==="refund"){
     status="refunded";title="บันทึกการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");
+    if(!["cancelled","refunded"].includes(order.status)){for(const item of order.items)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock>=0",item.quantity,now(),item.product_id);}
     await run(env.DB,"UPDATE agent_earnings SET status='reversed' WHERE order_id=? AND status IN ('available','requested')",orderId);
   }
   else if(action==="set_status"){
@@ -246,7 +252,7 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
 async function getFileResponse(env,user,request,fileId){
   const file=await first(env.DB,"SELECT * FROM files WHERE id=?",fileId);if(!file)return fail(404);
   let allowed=isAdmin(user)||file.uploaded_by===user?.id;
-  if(!allowed&&can(user,"payments"))allowed=true;
+  if(!allowed&&file.scope==="payment_slip"&&can(user,"payments")){const payment=await first(env.DB,"SELECT id FROM payments WHERE slip_file_id=?",fileId);if(payment)allowed=true;}
   if(!allowed&&file.scope==="product"){const p=await first(env.DB,"SELECT id FROM products WHERE image_file_id=? AND is_active=1",fileId);if(p)allowed=true;}
   if(!allowed&&file.scope==="site"){const [logo,hero]=await Promise.all([setting(env,"logo_file_id",""),setting(env,"hero_image_file_id","")]);if(fileId===logo||fileId===hero)allowed=true;}
   if(!allowed){
@@ -294,12 +300,12 @@ async function route(request,env,ctx){
       await run(env.DB,"UPDATE users SET avatar_url=?,role=?,updated_at=? WHERE id=?",claims.picture||found.avatar_url,role,now(),found.id);
       found=await first(env.DB,"SELECT * FROM users WHERE id=?",found.id);
     }
-    const token=randomToken();await run(env.DB,"INSERT INTO sessions(token,user_id,expires_at,created_at) VALUES(?,?,?,?)",token,found.id,new Date(Date.now()+30*86400000).toISOString(),now());
+    const token=randomToken();await run(env.DB,"INSERT INTO sessions(token,user_id,expires_at,created_at) VALUES(?,?,?,?)",await hashToken(token),found.id,new Date(Date.now()+30*86400000).toISOString(),now());
     await audit(env,found,"auth.google_signin","user",found.id,{});
     return json({ok:true,user:{id:found.id,name:found.name,email:found.email,avatar_url:found.avatar_url,role:found.role}},200,{"set-cookie":setCookie(token)});
   }
   if(path==="/api/auth/session"&&method==="GET")return json({ok:true,user:user?{id:user.id,name:user.name,email:user.email,avatar_url:user.avatar_url,role:user.role}:null});
-  if(path==="/api/auth/session"&&method==="DELETE"){const token=cookieValue(request,"ormor_session");if(token)await run(env.DB,"DELETE FROM sessions WHERE token=?",token);return json({ok:true},200,{"set-cookie":clearCookie()});}
+  if(path==="/api/auth/session"&&method==="DELETE"){const token=cookieValue(request,"ormor_session");if(token)await run(env.DB,"DELETE FROM sessions WHERE token=?",await hashToken(token));return json({ok:true},200,{"set-cookie":clearCookie()});}
   if(path==="/api/profile"&&method==="PATCH"){
     const u=await requireUser(request,env),b=await request.json(),name=String(b.name||"").trim().slice(0,80);if(!name)return fail(400);
     await run(env.DB,"UPDATE users SET name=?,updated_at=? WHERE id=?",name,now(),u.id);await audit(env,u,"profile.updated","user",u.id,{});
@@ -504,7 +510,7 @@ async function route(request,env,ctx){
   }
   if(path==="/api/admin/coupons"&&method==="GET"){await requireCap(request,env,"products");return json({items:await all(env.DB,"SELECT * FROM coupons ORDER BY created_at DESC")});}
   if(path==="/api/admin/coupons"&&method==="POST"){
-    const u=await requireCap(request,env,"products"),b=await request.json(),cid=id();await run(env.DB,"INSERT INTO coupons(id,code,discount_type,discount_value,min_total,max_discount,usage_limit,start_at,end_at,product_ids_json,is_active,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",cid,String(b.code||"").toUpperCase(),b.discount_type||"fixed",money(b.discount_value),money(b.min_total),b.max_discount===""?null:money(b.max_discount),b.usage_limit?Number(b.usage_limit):null,b.start_at||null,b.end_at||null,JSON.stringify(b.product_ids||[]),b.is_active===false?0:1,now());
+    const u=await requireCap(request,env,"products"),b=await request.json(),cid=id();await run(env.DB,"INSERT INTO coupons(id,code,discount_type,discount_value,min_total,max_discount,usage_limit,start_at,end_at,product_ids_json,is_active,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",cid,String(b.code||"").toUpperCase(),b.discount_type||"fixed",money(b.discount_value),money(b.min_total),b.max_discount===undefined||b.max_discount===""?null:money(b.max_discount),b.usage_limit?Number(b.usage_limit):null,b.start_at||null,b.end_at||null,JSON.stringify(b.product_ids||[]),b.is_active===false?0:1,now());
     await audit(env,u,"coupon.created","coupon",cid,{});return json({ok:true,id:cid});
   }
   if(path==="/api/reviews"&&method==="GET")return json({items:await all(env.DB,"SELECT r.*,u.name AS customer_name,p.title AS product_title FROM reviews r JOIN users u ON u.id=r.user_id JOIN products p ON p.id=r.product_id WHERE r.is_visible=1 ORDER BY r.created_at DESC LIMIT 100")});
