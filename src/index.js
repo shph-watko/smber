@@ -174,9 +174,15 @@ async function createOrder(env,user,body,ctx){
   let discount=0,coupon=null;
   if(body.coupon_code){
     coupon=await first(env.DB,"SELECT * FROM coupons WHERE code=? COLLATE NOCASE AND is_active=1",String(body.coupon_code).trim());
-    const t=Date.now();
-    if(!coupon||(coupon.start_at&&Date.parse(coupon.start_at)>t)||(coupon.end_at&&Date.parse(coupon.end_at)<t)||(coupon.usage_limit!==null&&coupon.used_count>=coupon.usage_limit)||total<coupon.min_total)coupon=null;
-    if(coupon){discount=coupon.discount_type==="percent"?total*coupon.discount_value/100:coupon.discount_value;if(coupon.max_discount!==null)discount=Math.min(discount,coupon.max_discount);discount=money(Math.min(total,discount));}
+    const t=Date.now(),eligibleIds=parseJSON(coupon?.product_ids_json,[]);
+    if(!coupon||(coupon.start_at&&Date.parse(coupon.start_at)>t)||(coupon.end_at&&Date.parse(coupon.end_at)<t)||(coupon.usage_limit!==null&&coupon.used_count>=coupon.usage_limit)||total<coupon.min_total||
+      (Array.isArray(eligibleIds)&&eligibleIds.length&&!items.some(item=>eligibleIds.includes(item.product_id))))coupon=null;
+    if(coupon){
+      const ids=parseJSON(coupon.product_ids_json,[]),eligibleSubtotal=Array.isArray(ids)&&ids.length?items.filter(item=>ids.includes(item.product_id)).reduce((sum,item)=>sum+item.line_total,0):total;
+      discount=coupon.discount_type==="percent"?eligibleSubtotal*coupon.discount_value/100:coupon.discount_value;
+      if(coupon.max_discount!==null)discount=Math.min(discount,coupon.max_discount);
+      discount=money(Math.min(eligibleSubtotal,discount));
+    }
   }
   total=money(Math.max(0,total-discount));
   const reserved=[];
@@ -197,6 +203,9 @@ async function uploadSlip(request,env,user,orderId,ctx){
   if(!order||!["pending_payment","payment_rejected"].includes(order.status))throw new Error("ORDER");
   const expiry=Number(await setting(env,"payment_expiry_minutes",30));
   if(expiry>0&&Date.now()-Date.parse(order.created_at)>expiry*60000){
+    const staleItems=await all(env.DB,"SELECT product_id,quantity FROM order_items WHERE order_id=?",orderId);
+    for(const item of staleItems)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock>=0",item.quantity,now(),item.product_id);
+    if(order.coupon_code){const couponRow=await first(env.DB,"SELECT id FROM coupons WHERE code=? COLLATE NOCASE",order.coupon_code);if(couponRow){await run(env.DB,"UPDATE coupons SET used_count=CASE WHEN used_count>0 THEN used_count-1 ELSE 0 END WHERE id=?",couponRow.id);await run(env.DB,"DELETE FROM coupon_uses WHERE order_id=?",orderId);}}
     await run(env.DB,"UPDATE orders SET status='cancelled',updated_at=? WHERE id=?",now(),orderId);
     await notify(env,ctx,user.id,"คำสั่งซื้อหมดเวลาชำระเงิน","คำสั่งซื้อ "+order.order_code+" หมดเวลาชำระเงินแล้ว กรุณาสร้างคำสั่งซื้อใหม่","order","/orders");
     throw new Error("ORDER");
@@ -231,7 +240,13 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
   }else if(action==="complete"){
     status="completed";title="ดำเนินการเรียบร้อยแล้ว";msg="คำสั่งซื้อ "+order.order_code+" ดำเนินการเรียบร้อยแล้ว";
     if(order.status!=="completed"&&order.status!=="game_topup_success"){await run(env.DB,"UPDATE orders SET completed_at=? WHERE id=?",now(),orderId);if(order.agent_id){const earned=money(order.items.reduce((s,it)=>s+(Number(it.agent_margin)||0)*Number(it.quantity),0));if(earned>0)await run(env.DB,"INSERT INTO agent_earnings(id,agent_user_id,order_id,amount,status,created_at) VALUES(?,?,?,?,?,?)",id(),order.agent_id,orderId,earned,"available",now());}}
-  }else if(action==="cancel"){status="cancelled";title="คำสั่งซื้อถูกยกเลิก";msg=String(body.reason||"คำสั่งซื้อถูกยกเลิกโดยร้านค้า");if(!["cancelled","refunded"].includes(order.status)){for(const item of order.items)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock>=0",item.quantity,now(),item.product_id);}}
+  }else if(action==="cancel"){
+    status="cancelled";title="คำสั่งซื้อถูกยกเลิก";msg=String(body.reason||"คำสั่งซื้อถูกยกเลิกโดยร้านค้า");
+    if(!["cancelled","refunded"].includes(order.status)){
+      for(const item of order.items)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock>=0",item.quantity,now(),item.product_id);
+      if(order.coupon_code&&!["paid_pending_service","processing","ready_for_delivery","email_extracted","game_topup_success","completed"].includes(order.status)){const couponRow=await first(env.DB,"SELECT id FROM coupons WHERE code=? COLLATE NOCASE",order.coupon_code);if(couponRow){await run(env.DB,"UPDATE coupons SET used_count=CASE WHEN used_count>0 THEN used_count-1 ELSE 0 END WHERE id=?",couponRow.id);await run(env.DB,"DELETE FROM coupon_uses WHERE order_id=?",orderId);}}
+    }
+  }
   else if(action==="refund"){
     status="refunded";title="บันทึกการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");
     if(!["cancelled","refunded"].includes(order.status)){for(const item of order.items)await run(env.DB,"UPDATE products SET stock=stock+?,updated_at=? WHERE id=? AND stock>=0",item.quantity,now(),item.product_id);}
