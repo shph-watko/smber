@@ -213,7 +213,7 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
   else if(action==="refund"){status="refunded";title="ดำเนินการคืนเงินแล้ว";msg=String(body.reason||"ร้านค้าได้บันทึกการคืนเงินเรียบร้อยแล้ว");}
   else if(action==="set_status"){
     const allowed=["pending_payment","awaiting_payment_review","paid_pending_service","processing","waiting_customer","ready_for_delivery","completed","cancelled","refunded"];
-    if(!allowed.includes(body.status))throw new Error("STATUS");status=body.status;title="อัปเดตสถานะคำสั่งซื้อ";msg=String(body.message||"สถานะคำสั่งซื้อ "+order.order_code+" ได้รับการอัปเดตแล้ว);
+    if(!allowed.includes(body.status))throw new Error("STATUS");status=body.status;title="อัปเดตสถานะคำสั่งซื้อ";msg=String(body.message||( "สถานะคำสั่งซื้อ "+order.order_code+" ได้รับการอัปเดตแล้ว));
   }else if(action==="delivery"){
     await run(env.DB,"INSERT INTO product_deliveries(id,order_id,description,content,files_json,created_by,created_at) VALUES(?,?,?,?,?,?,?)",id(),orderId,String(body.description||"ข้อมูลการส่งมอบ"),String(body.content||""),JSON.stringify(body.file_ids||[]),actor.id,now());
     status="ready_for_delivery";title="สินค้า/ข้อมูลพร้อมรับแล้ว";msg="คำสั่งซื้อ "+order.order_code+" พร้อมรับข้อมูลแล้ว";
@@ -355,6 +355,16 @@ async function route(request,env,ctx){
   }
   if(path==="/api/notifications/read"&&method==="POST"){
     const u=await requireUser(request,env),b=await request.json();if(b.all)await run(env.DB,"UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL",now(),u.id);else await run(env.DB,"UPDATE notifications SET read_at=? WHERE id=? AND user_id=?",now(),b.id,u.id);return json({ok:true});
+  }
+  if(path==="/api/agent/profile"&&method==="PATCH"){
+    const u=await requireUser(request,env),b=await request.json();
+    const profile=await first(env.DB,"SELECT * FROM agent_profiles WHERE user_id=?",u.id);
+    if(!profile) return fail(404);
+    const bankName=String(b.bank_name||"").trim().slice(0,80),bankAccount=String(b.bank_account||"").replace(/\\s/g,"").slice(0,40),accountName=String(b.bank_account_name||"").trim().slice(0,120);
+    if(!bankName||!bankAccount||!accountName) return fail(400);
+    await run(env.DB,"UPDATE agent_profiles SET bank_name=?,bank_account=?,bank_account_name=? WHERE user_id=?",bankName,bankAccount,accountName,u.id);
+    await audit(env,u,"agent.profile_updated","agent",profile.id,{});
+    return json({ok:true});
   }
   if(path==="/api/agent/apply"&&method==="POST"){
     const u=await requireUser(request,env),existing=await first(env.DB,"SELECT * FROM agent_profiles WHERE user_id=?",u.id);if(existing)return json({ok:true,profile:existing});
