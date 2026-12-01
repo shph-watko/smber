@@ -354,7 +354,7 @@ async function route(request,env,ctx){
   const slipMatch=path.match(/^\/api\/orders\/([^/]+)\/slip$/);
   if(slipMatch&&method==="POST"){const u=await requireUser(request,env);return json(await uploadSlip(request,env,u,slipMatch[1],ctx));}
   const actionMatch=path.match(/^\/api\/orders\/([^/]+)\/action$/);
-  if(actionMatch&&method==="POST"){const b=await request.json(),u=await requireCap(request,env,["verify_payment","reject_payment"].includes(b.action)?"payments":"orders");return json(await handleOrderAction(env,ctx,u,actionMatch[1],b));}
+  if(actionMatch&&method==="POST"){const b=await request.json(),u=await requireCap(request,env,["verify_payment","reject_payment","refund"].includes(b.action)?"payments":"orders");return json(await handleOrderAction(env,ctx,u,actionMatch[1],b));}
   if(path==="/api/notices"&&method==="GET"){const u=await auth(request,env);return json({items:await noticeList(env,can(u,"notices"))});}
   if(path==="/api/notices"&&method==="POST"){
     const u=await requireCap(request,env,"notices"),b=await request.json(),nid=id(),t=now();
