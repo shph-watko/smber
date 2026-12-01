@@ -120,9 +120,10 @@ async function notify(env,ctx,userId,title,body,type="info",link="/"){
   const user=await first(env.DB,"SELECT email FROM users WHERE id=?",userId);
   if(user?.email&&ctx)ctx.waitUntil(sendEmailLogged(env,user.email,title,emailLayout(title,"<p>"+body+"</p><p><a href=\""+link+"\">เข้าสู่ OR MORSTORE</a></p>")));
 }
-async function notifyAdmins(env,title,body,link="/"){
+async function notifyAdmins(env,title,body,link="/",ctx=null){
   const admins=await all(env.DB,"SELECT id FROM users WHERE role IN ('owner','admin','finance','fulfillment','support','product_manager') AND is_active=1");
   for(const a of admins)await run(env.DB,"INSERT INTO notifications(id,user_id,title,body,type,link,created_at) VALUES(?,?,?,?,?,?,?)",id(),a.id,title,body,"admin",link,now());
+  if(ctx&&env.OWNER_EMAIL)ctx.waitUntil(sendEmailLogged(env,env.OWNER_EMAIL,title,emailLayout(title,"<p>"+body+"</p><p><a href=\""+link+"\">เปิดหน้าจัดการร้าน</a></p>")));
 }
 function safeFilename(name){return String(name||"file").replace(/[\\/\r\n"]/g,"_").slice(0,180);}
 async function storeFile(env,file,user,scope="private"){
@@ -151,12 +152,12 @@ async function productList(env,url,admin=false){
 async function orderDetails(env,orderId){
   const order=await first(env.DB,"SELECT o.*,u.name AS customer_name,u.email AS customer_email,p.status AS payment_status,p.id AS payment_id,p.slip_file_id,p.rejection_reason FROM orders o JOIN users u ON u.id=o.user_id LEFT JOIN payments p ON p.order_id=o.id WHERE o.id=?",orderId);
   if(!order)return null;
-  order.items=await all(env.DB,"SELECT * FROM order_items WHERE order_id=?",orderId);
+  order.items=await all(env.DB,"SELECT oi.*,p.product_type FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?",orderId);
   order.delivery=await all(env.DB,"SELECT * FROM product_deliveries WHERE order_id=? ORDER BY created_at DESC",orderId);
   if(order.slip_file_id)order.slip=await first(env.DB,"SELECT id,original_name,mime_type,size_bytes FROM files WHERE id=?",order.slip_file_id);
   return order;
 }
-async function createOrder(env,user,body){
+async function createOrder(env,user,body,ctx){
   if(!Array.isArray(body.items)||!body.items.length)throw new Error("ORDER");
   const orderId=id(),orderCode="OR"+new Date().toISOString().replace(/\D/g,"").slice(2,14)+Math.random().toString(36).slice(2,5).toUpperCase();
   let total=0,agentId=null;
@@ -181,17 +182,17 @@ async function createOrder(env,user,body){
   await run(env.DB,"INSERT INTO payments(id,order_id,amount,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",id(),orderId,total,"unpaid",now(),now());
   if(coupon){await run(env.DB,"UPDATE coupons SET used_count=used_count+1 WHERE id=?",coupon.id);await run(env.DB,"INSERT INTO coupon_uses(id,coupon_id,user_id,order_id,discount_amount,created_at) VALUES(?,?,?,?,?,?)",id(),coupon.id,user.id,orderId,discount,now());}
   await audit(env,user,"order.created","order",orderId,{order_code:orderCode,total});
-  await notifyAdmins(env,"มีคำสั่งซื้อใหม่",user.name+" สั่งซื้อ "+orderCode+" ยอด "+total.toFixed(2)+" บาท","/orders");
+  await notifyAdmins(env,"มีคำสั่งซื้อใหม่",user.name+" สั่งซื้อ "+orderCode+" ยอด "+total.toFixed(2)+" บาท","/orders",ctx);
   return await orderDetails(env,orderId);
 }
-async function uploadSlip(request,env,user,orderId){
+async function uploadSlip(request,env,user,orderId,ctx){
   const order=await first(env.DB,"SELECT * FROM orders WHERE id=? AND user_id=?",orderId,user.id);
   if(!order||!["pending_payment","payment_rejected"].includes(order.status))throw new Error("ORDER");
   const form=await request.formData(),file=form.get("file"),slip=await storeFile(env,file,user,"payment_slip");
   await run(env.DB,"UPDATE payments SET slip_file_id=?,status='under_review',rejection_reason=NULL,updated_at=? WHERE order_id=?",slip.id,now(),orderId);
   await run(env.DB,"UPDATE orders SET status='awaiting_payment_review',updated_at=? WHERE id=?",now(),orderId);
   await audit(env,user,"payment.slip_uploaded","order",orderId,{file_id:slip.id});
-  await notifyAdmins(env,"มีสลิปใหม่รอตรวจสอบ","คำสั่งซื้อ "+order.order_code+" มีหลักฐานการชำระเงินใหม่","/payments");
+  await notifyAdmins(env,"มีสลิปใหม่รอตรวจสอบ","คำสั่งซื้อ "+order.order_code+" มีหลักฐานการชำระเงินใหม่","/payments",ctx);
   return {ok:true,slip};
 }
 async function handleOrderAction(env,ctx,actor,orderId,body){
@@ -226,6 +227,8 @@ async function handleOrderAction(env,ctx,actor,orderId,body){
 async function getFileResponse(env,user,request,fileId){
   const file=await first(env.DB,"SELECT * FROM files WHERE id=?",fileId);if(!file)return fail(404);
   let allowed=isAdmin(user)||file.uploaded_by===user?.id;
+  if(!allowed&&can(user,"payments"))allowed=true;
+  if(!allowed&&file.scope==="product"){const p=await first(env.DB,"SELECT id FROM products WHERE image_file_id=? AND is_active=1",fileId);if(p)allowed=true;}
   if(!allowed){
     const n=await first(env.DB,"SELECT n.id FROM notice_files nf JOIN notices n ON n.id=nf.notice_id WHERE nf.file_id=? AND n.is_published=1 AND (n.publish_at IS NULL OR n.publish_at<=?) AND (n.expire_at IS NULL OR n.expire_at>=?)",fileId,now(),now());
     if(n)allowed=true;
@@ -316,13 +319,13 @@ async function route(request,env,ctx){
       await all(env.DB,"SELECT o.*,p.status AS payment_status,p.slip_file_id FROM orders o LEFT JOIN payments p ON p.order_id=o.id WHERE o.user_id=? OR o.agent_id=? ORDER BY o.created_at DESC LIMIT 200",u.id,u.id);
     return json({items:rows});
   }
-  if(path==="/api/orders"&&method==="POST"){const u=await requireUser(request,env);return json({ok:true,order:await createOrder(env,u,await request.json())},201);}
+  if(path==="/api/orders"&&method==="POST"){const u=await requireUser(request,env);return json({ok:true,order:await createOrder(env,u,await request.json(),ctx)},201);}
   const orderMatch=path.match(/^\/api\/orders\/([^/]+)$/);
   if(orderMatch&&method==="GET"){
     const u=await requireUser(request,env),o=await orderDetails(env,orderMatch[1]);if(!o||(o.user_id!==u.id&&!can(u,"orders")&&o.agent_id!==u.id))return fail(404);return json({order:o});
   }
   const slipMatch=path.match(/^\/api\/orders\/([^/]+)\/slip$/);
-  if(slipMatch&&method==="POST"){const u=await requireUser(request,env);return json(await uploadSlip(request,env,u,slipMatch[1]));}
+  if(slipMatch&&method==="POST"){const u=await requireUser(request,env);return json(await uploadSlip(request,env,u,slipMatch[1],ctx));}
   const actionMatch=path.match(/^\/api\/orders\/([^/]+)\/action$/);
   if(actionMatch&&method==="POST"){const u=await requireCap(request,env,"orders");return json(await handleOrderAction(env,ctx,u,actionMatch[1],await request.json()));}
   if(path==="/api/notices"&&method==="GET"){const u=await auth(request,env);return json({items:await noticeList(env,can(u,"notices"))});}
@@ -370,7 +373,7 @@ async function route(request,env,ctx){
     const u=await requireUser(request,env),existing=await first(env.DB,"SELECT * FROM agent_profiles WHERE user_id=?",u.id);if(existing)return json({ok:true,profile:existing});
     const ref=("OR"+crypto.randomUUID().replace(/-/g,"").slice(0,8)).toUpperCase();
     await run(env.DB,"INSERT INTO agent_profiles(id,user_id,status,level,ref_code,created_at) VALUES(?,?, 'pending','standard',?,?)",id(),u.id,ref,now());
-    await notifyAdmins(env,"มีคำขอสมัครตัวแทน",u.name+" ส่งคำขอเป็นตัวแทนแล้ว","/agents");return json({ok:true});
+    await notifyAdmins(env,"มีคำขอสมัครตัวแทน",u.name+" ส่งคำขอเป็นตัวแทนแล้ว","/agents",ctx);return json({ok:true});
   }
   if(path==="/api/agent/overview"&&method==="GET"){
     const u=await requireUser(request,env),profile=await first(env.DB,"SELECT * FROM agent_profiles WHERE user_id=?",u.id);
@@ -391,7 +394,7 @@ async function route(request,env,ctx){
     const u=await requireUser(request,env),b=await request.json(),profile=await first(env.DB,"SELECT * FROM agent_profiles WHERE user_id=? AND status='approved'",u.id);
     if(!profile)return fail(403);
     const bal=await first(env.DB,"SELECT COALESCE(SUM(amount),0) AS n FROM agent_earnings WHERE agent_user_id=? AND status='available'",u.id),min=Number(await setting(env,"minimum_withdrawal",100)),amount=money(b.amount);
-    if(amount<min||amount>Number(bal?.n||0)||!profile.bank_account||!profile.bank_name)return fail(400);
+    if(amount<min||Math.abs(amount-Number(bal?.n||0))>0.001||!profile.bank_account||!profile.bank_name)return fail(400);
     const wid=id();await run(env.DB,"INSERT INTO withdrawals(id,agent_user_id,amount,bank_name,bank_account,bank_account_name,status,created_at) VALUES(?,?,?,?,?,?,?,?)",wid,u.id,amount,profile.bank_name,profile.bank_account,profile.bank_account_name,"pending",now());
     await run(env.DB,"UPDATE agent_earnings SET status='requested' WHERE agent_user_id=? AND status='available'",u.id);
     await notifyAdmins(env,"มีคำขอถอนเงินตัวแทน",u.name+" ขอถอน "+amount.toFixed(2)+" บาท","/withdrawals");return json({ok:true,id:wid},201);
@@ -425,6 +428,7 @@ async function route(request,env,ctx){
     const u=await requireCap(request,env,"agents"),b=await request.json(),a=await first(env.DB,"SELECT * FROM agent_profiles WHERE id=?",agentMatch[1]);if(!a)return fail(404);
     const status=b.action==="approve"?"approved":b.action==="reject"?"rejected":b.action==="suspend"?"suspended":null;if(!status)return fail();
     await run(env.DB,"UPDATE agent_profiles SET status=?,approved_at=CASE WHEN ?='approved' THEN ? ELSE approved_at END,approved_by=? WHERE id=?",status,status,now(),u.id,a.id);
+    await run(env.DB,"UPDATE users SET role=?,updated_at=? WHERE id=? AND role!='owner'",status==="approved"?"agent":"customer",now(),a.user_id);
     await notify(env,ctx,a.user_id,"อัปเดตสถานะตัวแทน","สถานะตัวแทนของคุณ: "+status,"agent","/agent");await audit(env,u,"agent."+status,"agent",a.id,{});return json({ok:true});
   }
   if(path==="/api/admin/staff"&&method==="GET"){await requireCap(request,env,"staff");return json({items:await all(env.DB,"SELECT * FROM staff_roles ORDER BY created_at DESC")});}
@@ -470,7 +474,7 @@ async function route(request,env,ctx){
   }
   if(path==="/api/support"&&method==="POST"){
     const u=await requireUser(request,env),b=await request.json(),tid=id();await run(env.DB,"INSERT INTO support_tickets(id,user_id,order_id,subject,status,created_at,updated_at) VALUES(?,?,?,?,'open',?,?)",tid,u.id,b.order_id||null,String(b.subject||"สอบถามการให้บริการ").slice(0,180),now(),now());
-    await run(env.DB,"INSERT INTO support_messages(id,ticket_id,user_id,body,created_at) VALUES(?,?,?,?,?)",id(),tid,u.id,String(b.message||"").slice(0,4000),now());await notifyAdmins(env,"มีข้อความติดต่อใหม่",String(b.subject||"ข้อความจากลูกค้า"),"/support");return json({ok:true,id:tid},201);
+    await run(env.DB,"INSERT INTO support_messages(id,ticket_id,user_id,body,created_at) VALUES(?,?,?,?,?)",id(),tid,u.id,String(b.message||"").slice(0,4000),now());await notifyAdmins(env,"มีข้อความติดต่อใหม่",String(b.subject||"ข้อความจากลูกค้า"),"/support",ctx);return json({ok:true,id:tid},201);
   }
   const supportMatch=path.match(/^\/api\/support\/([^/]+)$/);
   if(supportMatch&&method==="GET"){
