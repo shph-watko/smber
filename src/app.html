@@ -68,7 +68,7 @@ function nav(){
   $("#top-actions").innerHTML=(state.user?'<button class="icon-btn" data-action="page" data-page="notifications" aria-label="การแจ้งเตือน">'+icon("bell")+unread+'</button><button class="icon-btn" data-action="page" data-page="profile" aria-label="บัญชี">'+(state.user.avatar_url?'<img class="avatar" src="'+esc(state.user.avatar_url)+'">':icon("user-round"))+'</button>':'<button class="btn soft small" data-action="login">เข้าสู่ระบบ</button>');
 }
 async function boot(){
-  const route=location.pathname.replace(/^\\/+|\\/+$/g,"");
+  const route=location.pathname.replace(/^\/+|\/+$/g,"");
   if(["catalog","orders","profile","more","notifications","announcements","policies","agent","support"].includes(route))state.page=route;
   else if(route.startsWith("admin/"))state.page="admin-"+route.slice(6);
   try{state.config=await api("/api/config");const session=await api("/api/auth/session");state.user=session.user;const home=await api("/api/home");state.home=home;state.products=home.products||[];state.notices=home.notices||[];state.categories=home.categories||[];if(state.user){try{const n=await api("/api/notifications");state.unread=n.unread||0}catch{}}}
