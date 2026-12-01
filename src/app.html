@@ -81,6 +81,7 @@ function render(){
   else if(state.page==="more")el.innerHTML=renderMore();
   else if(state.page==="notifications")renderNotifications(el);
   else if(state.page==="announcements")renderAnnouncements(el);
+  else if(state.page==="policies")renderPolicies(el);
   else if(state.page==="agent")renderAgent(el);
   else if(state.page.startsWith("admin-"))renderAdmin(el);
   else if(state.page==="support")renderSupport(el);
@@ -117,7 +118,7 @@ function renderCatalog(){
   '<div class="toolbar"><div class="search">'+icon("search")+'<input id="catalog-search" placeholder="ค้นหาสินค้า..." value="'+esc(state.search)+'"></div></div><div class="category-row" style="margin-bottom:16px">'+kinds.map(k=>'<button class="category-chip '+(state.filter===k[0]?"active":"")+'" data-action="filter" data-kind="'+k[0]+'">'+k[1]+'</button>').join("")+'</div><div class="grid">'+(list.length?list.map(productCard).join(""):'<div class="card empty" style="grid-column:1/-1">'+icon("search-x")+'<strong>ไม่พบสินค้า</strong></div>')+'</div>';
 }
 function renderMore(){
-  const common=[["announcements","megaphone","ประกาศจากร้าน"],["notifications","bell","การแจ้งเตือน"],["support","messages-square","ติดต่อและแจ้งปัญหา"],["profile","user-round","ข้อมูลสมาชิก"]];
+  const common=[["announcements","megaphone","ประกาศจากร้าน"],["policies","file-text","เงื่อนไขและนโยบาย"],["notifications","bell","การแจ้งเตือน"],["support","messages-square","ติดต่อและแจ้งปัญหา"],["profile","user-round","ข้อมูลสมาชิก"]];
   const agent=[["agent","badge-percent","ระบบตัวแทน"]];
   const admin=[
     ["admin-dashboard","layout-dashboard","ภาพรวมร้าน"],["admin-content","monitor","จัดการหน้าเว็บไซต์"],["admin-orders","receipt-text","จัดการคำสั่งซื้อ"],["admin-payments","wallet-cards","ตรวจสอบการชำระเงิน"],
@@ -165,6 +166,16 @@ function renderNotifications(el){
   el.innerHTML=pageHead("การแจ้งเตือน","ข่าวสารและสถานะรายการจาก OR MORSTORE",btn("read-all","อ่านทั้งหมด","outline small"));
   if(!state.user){el.innerHTML+='<div class="card empty">'+icon("lock")+'<strong>กรุณาเข้าสู่ระบบ</strong>'+btn("login","เข้าสู่ระบบ")+'</div>';return;}
   api("/api/notifications").then(r=>{state.unread=r.unread||0;const html='<div class="card">'+(r.items.length?r.items.map(n=>'<div class="rowcard" style="align-items:flex-start"><div class="notice-icon">'+icon(n.type==="order"?"package-check":"bell")+'</div><div style="flex:1"><h3>'+esc(n.title)+'</h3><p>'+esc(n.body)+'</p><span class="smalltext">'+dt(n.created_at)+'</span></div>'+(n.read_at?'':'<span class="pill">ใหม่</span>')+'</div>').join(""):'<div class="empty">'+icon("bell")+'<strong>ยังไม่มีการแจ้งเตือน</strong></div>')+'</div>';el.innerHTML+=html;refreshIcons();}).catch(()=>toast(genericError));
+}
+async function renderPolicies(el){
+  el.innerHTML=pageHead("เงื่อนไขและนโยบาย","ข้อมูลก่อนใช้บริการ OR MORSTORE")+'<div class="card empty">'+icon("loader-circle")+'<strong>กำลังโหลดข้อมูล</strong></div>';
+  try{
+    const r=await api("/api/policies"),p=r.policies||{};
+    const blocks=[["purchase_terms","เงื่อนไขการซื้อสินค้า"],["refund_policy","นโยบายการคืนเงิน"],["agent_terms","เงื่อนไขตัวแทนจำหน่าย"],["privacy_policy","นโยบายความเป็นส่วนตัว"],["service_hours","เวลาให้บริการ"]];
+    el.innerHTML=pageHead("เงื่อนไขและนโยบาย","ข้อมูลก่อนใช้บริการ OR MORSTORE")+
+      '<div class="card">'+blocks.map(([k,title])=>'<section style="padding:12px 0;border-bottom:1px solid #efede6"><h2 style="font-size:15px;margin:0 0 8px">'+title+'</h2><div class="richcontent">'+(p[k]?esc(p[k]).replace(/\\n/g,"<br>"):'<span class="muted">ยังไม่มีการระบุข้อมูล</span>')+'</div></section>').join("")+
+      '<section style="padding-top:15px"><h2 style="font-size:15px;margin:0 0 8px">ติดต่อร้านค้า</h2><p class="muted">'+esc(p.contact_email||"")+'</p><p class="muted">'+esc(p.contact_line||"")+'</p><p class="muted">'+esc(p.contact_facebook||"")+'</p></section></div>';
+  }catch{el.innerHTML=pageHead("เงื่อนไขและนโยบาย","")+'<div class="card empty">'+genericError+'</div>'}
 }
 function renderAnnouncements(el){
   el.innerHTML=pageHead("ประกาศจากร้าน","ข้อมูลข่าวสารและรายละเอียดบริการ")+'<div class="card empty">'+icon("loader-circle")+'<strong>กำลังโหลดประกาศ</strong></div>';
